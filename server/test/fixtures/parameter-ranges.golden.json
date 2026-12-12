@@ -1,0 +1,2130 @@
+[
+  {
+    "id": "batini2014_low_bucket",
+    "family": "fiscal_multiplier",
+    "parameter": "First-year overall fiscal multiplier, low-multiplier bucket, normal times",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.1–0.3",
+    "low": 0.1,
+    "high": 0.3,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country, placed in a bucket by its score on the six criteria",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "A country is scored on six criteria, and the total places it in a bucket.",
+    "conditions": [
+      "The note scores a country on six criteria (p.11, PDF p.13).",
+      "Imports below 30 per cent of domestic demand, as a five-year average.",
+      "A labour market rigidity index of 0.8–1, from Botero and others.",
+      "Public spending below 0.40 of GDP.",
+      "A fixed or quasi-fixed exchange rate regime, by the IMF classification.",
+      "Debt below 100 per cent of GDP for advanced economies, and below 40 per cent for emerging market economies.",
+      "Effective public financial management and revenue administration.",
+      "Score bands (p.12, PDF p.14): 0–3 low, 3 or 4 medium, 4–6 large. Totals of 3 or 4 overlap on purpose, and judgement decides between them. Table 6 labels the top bucket High.",
+      "Members of a currency union, such as the ECCU, would in general score 1 on the exchange rate criterion."
+    ],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16).",
+      "The note says emerging and low-income countries would generally go in the low-multiplier bucket (p.14, PDF p.16).",
+      "These are first-year overall multipliers for normal times. The note scales them for the cycle and for monetary conditions, in the entries batini2014_cycle_adjustment and batini2014_monetary_adjustment."
+    ],
+    "quotes": [
+      "would, in general, receive a score of 1",
+      "would generally be placed in the low-multiplier bucket"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "13",
+      "pdf_page": 15,
+      "section": null,
+      "table_or_paragraph": "Table 6",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_medium_bucket",
+    "family": "fiscal_multiplier",
+    "parameter": "First-year overall fiscal multiplier, medium-multiplier bucket, normal times",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.4–0.6",
+    "low": 0.4,
+    "high": 0.6,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country, placed in a bucket by its score on the six criteria",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "A country is scored on six criteria, and the total places it in a bucket.",
+    "conditions": [
+      "The note scores a country on six criteria (p.11, PDF p.13).",
+      "Imports below 30 per cent of domestic demand, as a five-year average.",
+      "A labour market rigidity index of 0.8–1, from Botero and others.",
+      "Public spending below 0.40 of GDP.",
+      "A fixed or quasi-fixed exchange rate regime, by the IMF classification.",
+      "Debt below 100 per cent of GDP for advanced economies, and below 40 per cent for emerging market economies.",
+      "Effective public financial management and revenue administration.",
+      "Score bands (p.12, PDF p.14): 0–3 low, 3 or 4 medium, 4–6 large. Totals of 3 or 4 overlap on purpose, and judgement decides between them. Table 6 labels the top bucket High.",
+      "Members of a currency union, such as the ECCU, would in general score 1 on the exchange rate criterion."
+    ],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16).",
+      "The note says emerging and low-income countries would generally go in the low-multiplier bucket (p.14, PDF p.16).",
+      "These are first-year overall multipliers for normal times. The note scales them for the cycle and for monetary conditions, in the entries batini2014_cycle_adjustment and batini2014_monetary_adjustment."
+    ],
+    "quotes": [
+      "would, in general, receive a score of 1",
+      "would generally be placed in the low-multiplier bucket"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "13",
+      "pdf_page": 15,
+      "section": null,
+      "table_or_paragraph": "Table 6",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_high_bucket",
+    "family": "fiscal_multiplier",
+    "parameter": "First-year overall fiscal multiplier, High bucket in Table 6, normal times",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.7–1.0",
+    "low": 0.7,
+    "high": 1,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country, placed in a bucket by its score on the six criteria",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "A country is scored on six criteria, and the total places it in a bucket.",
+    "conditions": [
+      "The note scores a country on six criteria (p.11, PDF p.13).",
+      "Imports below 30 per cent of domestic demand, as a five-year average.",
+      "A labour market rigidity index of 0.8–1, from Botero and others.",
+      "Public spending below 0.40 of GDP.",
+      "A fixed or quasi-fixed exchange rate regime, by the IMF classification.",
+      "Debt below 100 per cent of GDP for advanced economies, and below 40 per cent for emerging market economies.",
+      "Effective public financial management and revenue administration.",
+      "Score bands (p.12, PDF p.14): 0–3 low, 3 or 4 medium, 4–6 large. Totals of 3 or 4 overlap on purpose, and judgement decides between them. Table 6 labels the top bucket High.",
+      "Members of a currency union, such as the ECCU, would in general score 1 on the exchange rate criterion."
+    ],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16).",
+      "The note says emerging and low-income countries would generally go in the low-multiplier bucket (p.14, PDF p.16).",
+      "These are first-year overall multipliers for normal times. The note scales them for the cycle and for monetary conditions, in the entries batini2014_cycle_adjustment and batini2014_monetary_adjustment.",
+      "Table 6 labels this bucket High. The score bands on p.12 (PDF p.14) call the same band large."
+    ],
+    "quotes": [
+      "would, in general, receive a score of 1",
+      "would generally be placed in the low-multiplier bucket"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "13",
+      "pdf_page": 15,
+      "section": null,
+      "table_or_paragraph": "Table 6",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_cycle_adjustment",
+    "family": "fiscal_multiplier",
+    "parameter": "Business-cycle adjustment factor (Cycle) applied to the normal-times multiplier",
+    "unit": "adjustment factor, no unit",
+    "value_text": "−0.4 to +0.6",
+    "low": -0.4,
+    "high": 0.6,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "M = M_NT × (1+Cycle) × (1+Mon), where M_NT is the normal-times multiplier from the score bands. Footnote 22 on p.13 gives an additive variant.",
+    "conditions": [],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16)."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "14",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Text on page 14, with footnote 22 on page 13",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_monetary_adjustment",
+    "family": "fiscal_multiplier",
+    "parameter": "Monetary conditions adjustment factor (Mon) applied to the normal-times multiplier",
+    "unit": "adjustment factor, no unit",
+    "value_text": "0 to 0.3",
+    "low": 0,
+    "high": 0.3,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "M = M_NT × (1+Cycle) × (1+Mon), where M_NT is the normal-times multiplier from the score bands. Footnote 22 on p.13 gives an additive variant.",
+    "conditions": [],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16)."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "14",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Text on page 14, with footnote 22 on page 13",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_scaled_range",
+    "family": "fiscal_multiplier",
+    "parameter": "First-year fiscal multiplier after scaling for the cycle and monetary conditions",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "about 0 to 2",
+    "low": 0,
+    "high": 2,
+    "point": null,
+    "approximate": true,
+    "significant": null,
+    "horizon": "first year",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "any country",
+    "sample": "A calibration that rests on studies of advanced economies.",
+    "method": "M = M_NT × (1+Cycle) × (1+Mon), where M_NT is the normal-times multiplier from the score bands. Footnote 22 on p.13 gives an additive variant.",
+    "conditions": [],
+    "caveats": [
+      "The calibration rests on studies of advanced economies (p.14, PDF p.16)."
+    ],
+    "quotes": [
+      "may vary from about 0 to 2"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "14",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Text on page 14",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04."
+    }
+  },
+  {
+    "id": "batini2014_eme_spending",
+    "family": "fiscal_multiplier",
+    "parameter": "Short-term government spending multiplier, emerging market economies",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.1 to 0.3",
+    "low": 0.1,
+    "high": 0.3,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short term",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging"
+    ],
+    "scope_text": "emerging market economies",
+    "sample": "Ilzetzki (2011), as restated in the note.",
+    "method": "As in Ilzetzki (2011). StatCite has not opened that study.",
+    "conditions": [],
+    "caveats": [
+      "The note restates Ilzetzki (2011). StatCite has not opened that study."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "6",
+      "pdf_page": 8,
+      "section": null,
+      "table_or_paragraph": "Text on page 6",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04.",
+      "restates": {
+        "study": "Ilzetzki (2011)",
+        "opened_by_statcite": false
+      }
+    }
+  },
+  {
+    "id": "batini2014_eme_revenue",
+    "family": "fiscal_multiplier",
+    "parameter": "Short-term revenue multiplier, emerging market economies",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.2 to 0.4",
+    "low": 0.2,
+    "high": 0.4,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short term",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging"
+    ],
+    "scope_text": "emerging market economies",
+    "sample": "Ilzetzki (2011), as restated in the note.",
+    "method": "As in Ilzetzki (2011). StatCite has not opened that study.",
+    "conditions": [],
+    "caveats": [
+      "The note restates Ilzetzki (2011). StatCite has not opened that study."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Technical Notes and Manuals",
+      "number": "14/04",
+      "authors": [
+        "Batini",
+        "Eyraud",
+        "Forni",
+        "Weber"
+      ],
+      "title": "Fiscal Multipliers: Size, Determinants, and Use in Macroeconomic Projections",
+      "year": 2014,
+      "url": "https://www.imf.org/external/pubs/ft/tnm/2014/tnm1404.pdf",
+      "printed_page": "6",
+      "pdf_page": 8,
+      "section": null,
+      "table_or_paragraph": "Text on page 6",
+      "read_on": "2026-12-12",
+      "basis": "imf_published",
+      "note": "The PDF's metadata gives the number 14/03, an error in the file. The note is 14/04.",
+      "restates": {
+        "study": "Ilzetzki (2011)",
+        "opened_by_statcite": false
+      }
+    }
+  },
+  {
+    "id": "eccu2013_consumption_impact",
+    "family": "fiscal_multiplier",
+    "parameter": "Government consumption multiplier, direct effect, on impact",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.20",
+    "low": null,
+    "high": null,
+    "point": 0.2,
+    "approximate": false,
+    "significant": false,
+    "interval": {
+      "kind": "95 per cent confidence interval",
+      "text": "−0.13 to 0.54",
+      "low": -0.13,
+      "high": 0.54
+    },
+    "horizon": "on impact",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "Not significant."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_consumption_one_year",
+    "family": "fiscal_multiplier",
+    "parameter": "Government consumption multiplier, direct effect, after one year",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "about 0.42",
+    "low": null,
+    "high": null,
+    "point": 0.42,
+    "approximate": true,
+    "significant": false,
+    "horizon": "after one year",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "Still not significant after one year."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_impact",
+    "family": "fiscal_multiplier",
+    "parameter": "Public investment multiplier, direct effect, on impact",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.12",
+    "low": null,
+    "high": null,
+    "point": 0.12,
+    "approximate": false,
+    "significant": null,
+    "horizon": "on impact",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "The paper gives one statement of significance for the public investment figures. StatCite reads it as covering the four-quarter and four-year figures, and states none for the figure on impact."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_four_quarters",
+    "family": "fiscal_multiplier",
+    "parameter": "Public investment multiplier, direct effect, after four quarters",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.37",
+    "low": null,
+    "high": null,
+    "point": 0.37,
+    "approximate": false,
+    "significant": true,
+    "horizon": "after four quarters",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "The paper gives one statement of significance for the public investment figures. StatCite reads it as covering the four-quarter and four-year figures, and states none for the figure on impact."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_four_years",
+    "family": "fiscal_multiplier",
+    "parameter": "Public investment multiplier, direct effect, after four years",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "about 0.44",
+    "low": null,
+    "high": null,
+    "point": 0.44,
+    "approximate": true,
+    "significant": true,
+    "horizon": "after four years",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "The paper gives one statement of significance for the public investment figures. StatCite reads it as covering the four-quarter and four-year figures, and states none for the figure on impact."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_taxes_impact",
+    "family": "fiscal_multiplier",
+    "parameter": "Tax multiplier, direct effect, on impact",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "about −0.5",
+    "low": null,
+    "high": null,
+    "point": -0.5,
+    "approximate": true,
+    "significant": true,
+    "horizon": "on impact",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Bivariate panel VARs. The paper calls these estimates direct effects.",
+    "conditions": [],
+    "caveats": [
+      "Significant on impact only. The multiplier turns positive afterwards and is not significant."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "11",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_model_baseline",
+    "family": "fiscal_multiplier",
+    "parameter": "Long-run public investment multiplier, baseline model",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.62",
+    "low": null,
+    "high": null,
+    "point": 0.62,
+    "approximate": false,
+    "significant": true,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Four-variable panel VAR.",
+    "conditions": [],
+    "caveats": [
+      "Only the public investment multiplier is significant in these models.",
+      "The paper prints these figures as point estimates. StatCite builds no range from them.",
+      "The text calls this the long-run multiplier. Figure 2 shows the responses over 24 quarters, so StatCite believes the long run here means 24 quarters. The text does not say so."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "13",
+      "pdf_page": 14,
+      "section": null,
+      "table_or_paragraph": "Text on page 13",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_model_taxes_first",
+    "family": "fiscal_multiplier",
+    "parameter": "Long-run public investment multiplier, robustness check with taxes ordered first",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.63",
+    "low": null,
+    "high": null,
+    "point": 0.63,
+    "approximate": false,
+    "significant": true,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Four-variable panel VAR.",
+    "conditions": [],
+    "caveats": [
+      "Only the public investment multiplier is significant in these models.",
+      "The paper prints these figures as point estimates. StatCite builds no range from them."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "15",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Robustness checks, page 15",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_model_consumption_first",
+    "family": "fiscal_multiplier",
+    "parameter": "Public investment multiplier, robustness check with consumption ordered first",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.59",
+    "low": null,
+    "high": null,
+    "point": 0.59,
+    "approximate": false,
+    "significant": true,
+    "horizon": null,
+    "horizon_basis": "not_recorded",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Four-variable panel VAR.",
+    "conditions": [],
+    "caveats": [
+      "Only the public investment multiplier is significant in these models.",
+      "The paper prints these figures as point estimates. StatCite builds no range from them.",
+      "The paper gives no horizon for this figure."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "15",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Robustness checks, page 15",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_model_fed_funds",
+    "family": "fiscal_multiplier",
+    "parameter": "Long-run public investment multiplier, robustness check with the US federal funds rate",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.54",
+    "low": null,
+    "high": null,
+    "point": 0.54,
+    "approximate": false,
+    "significant": true,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Panel VAR in which the US federal funds rate replaces the central bank's monetary policy rate.",
+    "conditions": [],
+    "caveats": [
+      "Only the public investment multiplier is significant in these models.",
+      "The paper prints these figures as point estimates. StatCite builds no range from them."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "15",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Robustness checks, page 15",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "eccu2013_investment_model_conclusion",
+    "family": "fiscal_multiplier",
+    "parameter": "Public investment multiplier, as given in the conclusion",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.60",
+    "low": null,
+    "high": null,
+    "point": 0.6,
+    "approximate": false,
+    "significant": true,
+    "horizon": null,
+    "horizon_basis": "not_recorded",
+    "scope": [
+      "caribbean",
+      "eccu"
+    ],
+    "scope_text": "ECCU members",
+    "sample": "Eight ECCU members, quarterly data, 1994:Q1 to 2009:Q4 (p.5, PDF p.6). Quarterly real GDP is interpolated from annual data by the Chow-Lin method.",
+    "method": "Four-variable panel VAR.",
+    "conditions": [],
+    "caveats": [
+      "Only the public investment multiplier is significant in these models.",
+      "The paper prints these figures as point estimates. StatCite builds no range from them.",
+      "The paper gives no horizon for this figure."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/13/117",
+      "authors": [
+        "Gonzalez-Garcia",
+        "Lemus",
+        "Mrkaic"
+      ],
+      "title": "Fiscal Multipliers in the ECCU",
+      "year": 2013,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2013/wp13117.pdf",
+      "printed_page": "15",
+      "pdf_page": 16,
+      "section": null,
+      "table_or_paragraph": "Conclusion, page 15",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_spending_impact",
+    "family": "fiscal_multiplier",
+    "parameter": "Government spending multiplier, on impact",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.13",
+    "low": null,
+    "high": null,
+    "point": 0.13,
+    "approximate": false,
+    "significant": null,
+    "horizon": "on impact",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "the chapter's 14 Caribbean countries",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [],
+    "caveats": [
+      "The chapter puts imports leakage at 0.83 in the long run.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_spending_peak",
+    "family": "fiscal_multiplier",
+    "parameter": "Government spending multiplier, peak",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.6",
+    "low": null,
+    "high": null,
+    "point": 0.6,
+    "approximate": false,
+    "significant": null,
+    "horizon": "peak, in the seventh quarter",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "the chapter's 14 Caribbean countries",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [],
+    "caveats": [
+      "The chapter puts imports leakage at 0.83 in the long run.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_spending_24q",
+    "family": "fiscal_multiplier",
+    "parameter": "Government spending multiplier after 24 quarters",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.53",
+    "low": null,
+    "high": null,
+    "point": 0.53,
+    "approximate": false,
+    "significant": null,
+    "horizon": "after 24 quarters",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "the chapter's 14 Caribbean countries",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [],
+    "caveats": [
+      "The chapter puts imports leakage at 0.83 in the long run.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_tax_impact",
+    "family": "fiscal_multiplier",
+    "parameter": "Tax multiplier, on impact",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "−0.51",
+    "low": null,
+    "high": null,
+    "point": -0.51,
+    "approximate": false,
+    "significant": true,
+    "horizon": "on impact",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "the chapter's 14 Caribbean countries",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [],
+    "caveats": [
+      "The chapter treats the tax multiplier as an upper bound, because it uses the US elasticity of 2.08.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_tax_long_run",
+    "family": "fiscal_multiplier",
+    "parameter": "Tax multiplier, long run",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.62",
+    "low": null,
+    "high": null,
+    "point": 0.62,
+    "approximate": false,
+    "significant": false,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "the chapter's 14 Caribbean countries",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [],
+    "caveats": [
+      "The chapter treats the tax multiplier as an upper bound, because it uses the US elasticity of 2.08.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "narita2014_low_debt",
+    "family": "fiscal_multiplier",
+    "parameter": "Fiscal multiplier where average central government debt is below 65 per cent",
+    "unit": "multiplier, as the source defines it",
+    "value_text": "0.77",
+    "low": null,
+    "high": null,
+    "point": 0.77,
+    "approximate": false,
+    "significant": true,
+    "horizon": null,
+    "horizon_basis": "not_recorded",
+    "scope": [
+      "caribbean"
+    ],
+    "scope_text": "Caribbean countries whose average central government debt over their own sample is below 65 per cent",
+    "sample": "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.",
+    "method": "Panel structural VAR (SVAR) on quarterly data.",
+    "conditions": [
+      "Average central government debt over the country's own sample is below 65 per cent."
+    ],
+    "caveats": [
+      "Above that threshold the multiplier is essentially zero after two years.",
+      "StatCite's reading notes record neither the horizon of the 0.77 figure nor the fiscal instrument it refers to.",
+      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF book chapter",
+      "number": null,
+      "authors": [
+        "Machiko Narita"
+      ],
+      "editors": [
+        "Yartey",
+        "Turner-Jones"
+      ],
+      "title": "Fiscal Multipliers in the Caribbean",
+      "book_title": "Caribbean Renewal: Tackling Fiscal and Debt Challenges",
+      "year": 2014,
+      "url": "https://www.elibrary.imf.org/display/book/9781484369142/ch08.xml",
+      "printed_page": null,
+      "pdf_page": null,
+      "section": "Chapter 8, read as HTML on the IMF eLibrary, which shows no page numbers",
+      "table_or_paragraph": null,
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_short_run_range",
+    "family": "tax_buoyancy",
+    "parameter": "Short-run tax buoyancy",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "between 0.96 and 1.2",
+    "low": 0.96,
+    "high": 1.2,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short run",
+    "horizon_basis": "stated",
+    "scope": [
+      "general"
+    ],
+    "scope_text": "the paper's panel of 107 countries",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [
+      "For most countries short-run buoyancy is not significantly different from one."
+    ],
+    "quotes": [
+      "between 0.96 and 1.2"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "10",
+      "pdf_page": 11,
+      "section": null,
+      "table_or_paragraph": "Text on page 10, citing Table 3",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_long_run_advanced",
+    "family": "tax_buoyancy",
+    "parameter": "Long-run buoyancy of total revenue, advanced economies",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "1.06",
+    "low": null,
+    "high": null,
+    "point": 1.06,
+    "approximate": false,
+    "significant": null,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "advanced"
+    ],
+    "scope_text": "advanced economies",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "10",
+      "pdf_page": 11,
+      "section": null,
+      "table_or_paragraph": "Text on page 10",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_long_run_emerging_low_income",
+    "family": "tax_buoyancy",
+    "parameter": "Long-run buoyancy of total revenue, emerging and low-income countries",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "1.15",
+    "low": null,
+    "high": null,
+    "point": 1.15,
+    "approximate": false,
+    "significant": null,
+    "horizon": "long run",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging",
+      "low_income"
+    ],
+    "scope_text": "emerging and low-income countries, as one group",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "10",
+      "pdf_page": 11,
+      "section": null,
+      "table_or_paragraph": "Text on page 10",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_table3_advanced",
+    "family": "tax_buoyancy",
+    "parameter": "Mean short-run buoyancy of total tax revenue, advanced economies (Table 3)",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "1.06",
+    "low": null,
+    "high": null,
+    "point": 1.06,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short run",
+    "horizon_basis": "stated",
+    "scope": [
+      "advanced"
+    ],
+    "scope_text": "advanced economies",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [
+      "Table 3 leaves out estimates not significantly different from zero, and outliers."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "12",
+      "pdf_page": 13,
+      "section": null,
+      "table_or_paragraph": "Table 3, Summary Statistics of FMOLS Estimates of Short-Run Buoyancies",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_table3_emerging",
+    "family": "tax_buoyancy",
+    "parameter": "Mean short-run buoyancy of total tax revenue, emerging economies (Table 3)",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "1.21",
+    "low": null,
+    "high": null,
+    "point": 1.21,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short run",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging"
+    ],
+    "scope_text": "emerging economies",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [
+      "Table 3 leaves out estimates not significantly different from zero, and outliers."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "12",
+      "pdf_page": 13,
+      "section": null,
+      "table_or_paragraph": "Table 3, Summary Statistics of FMOLS Estimates of Short-Run Buoyancies",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "dudine_jalles2017_table3_low_income",
+    "family": "tax_buoyancy",
+    "parameter": "Mean short-run buoyancy of total tax revenue, low-income countries (Table 3)",
+    "unit": "buoyancy, as the source defines it",
+    "value_text": "0.96",
+    "low": null,
+    "high": null,
+    "point": 0.96,
+    "approximate": false,
+    "significant": null,
+    "horizon": "short run",
+    "horizon_basis": "stated",
+    "scope": [
+      "low_income"
+    ],
+    "scope_text": "low-income countries",
+    "sample": "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.",
+    "method": "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.",
+    "conditions": [],
+    "caveats": [
+      "Table 3 leaves out estimates not significantly different from zero, and outliers."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/17/4",
+      "authors": [
+        "Dudine",
+        "Jalles"
+      ],
+      "title": "How Buoyant is the Tax System? New Evidence from a Large Heterogeneous Panel",
+      "year": 2017,
+      "url": "https://www.imf.org/-/media/files/publications/wp/wp1704.pdf",
+      "printed_page": "12",
+      "pdf_page": 13,
+      "section": null,
+      "table_or_paragraph": "Table 3, Summary Statistics of FMOLS Estimates of Short-Run Buoyancies",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "suriname2019_six_months_1980_2019",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative exchange rate pass-through to inflation over six months, 1980–2019",
+    "unit": "per cent change in inflation for one per cent depreciation of the exchange rate (footnote 2, p.2, PDF p.3)",
+    "value_text": "around 0.4",
+    "low": null,
+    "high": null,
+    "point": 0.4,
+    "approximate": true,
+    "significant": null,
+    "horizon": "six months",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "suriname"
+    ],
+    "scope_text": "Suriname",
+    "sample": "Suriname, monthly, 1980–2019.",
+    "method": "Monthly VAR, January 1980 to February 2019, 12 lags, year-on-year log differences, using the parallel-market SRD/USD rate.",
+    "conditions": [],
+    "caveats": [
+      "Pass-through was weaker in the 1980s. Recent windows show it declining, with large standard errors.",
+      "The sentence puts around before the six-month figures. StatCite reads around as carrying to the one-year figures in the same sentence."
+    ],
+    "quotes": [
+      "percent change in inflation for one percent depreciation in the exchange rate"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Country Report",
+      "number": "19/392",
+      "authors": [
+        "Shibata"
+      ],
+      "title": "Suriname: Selected Issues",
+      "year": 2019,
+      "url": "https://www.imf.org/-/media/files/publications/cr/2019/1surea2019002.pdf",
+      "printed_page": "3",
+      "pdf_page": 4,
+      "section": null,
+      "table_or_paragraph": "Paragraph 6 (p.3, PDF p.4). The unit is in footnote 2 (p.2, PDF p.3).",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "suriname2019_one_year_1980_2019",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative exchange rate pass-through to inflation over one year, 1980–2019",
+    "unit": "per cent change in inflation for one per cent depreciation of the exchange rate (footnote 2, p.2, PDF p.3)",
+    "value_text": "0.6",
+    "low": null,
+    "high": null,
+    "point": 0.6,
+    "approximate": true,
+    "significant": null,
+    "horizon": "one year",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "suriname"
+    ],
+    "scope_text": "Suriname",
+    "sample": "Suriname, monthly, 1980–2019.",
+    "method": "Monthly VAR, January 1980 to February 2019, 12 lags, year-on-year log differences, using the parallel-market SRD/USD rate.",
+    "conditions": [],
+    "caveats": [
+      "Pass-through was weaker in the 1980s. Recent windows show it declining, with large standard errors.",
+      "The sentence puts around before the six-month figures. StatCite reads around as carrying to the one-year figures in the same sentence."
+    ],
+    "quotes": [
+      "percent change in inflation for one percent depreciation in the exchange rate"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Country Report",
+      "number": "19/392",
+      "authors": [
+        "Shibata"
+      ],
+      "title": "Suriname: Selected Issues",
+      "year": 2019,
+      "url": "https://www.imf.org/-/media/files/publications/cr/2019/1surea2019002.pdf",
+      "printed_page": "3",
+      "pdf_page": 4,
+      "section": null,
+      "table_or_paragraph": "Paragraph 6 (p.3, PDF p.4). The unit is in footnote 2 (p.2, PDF p.3).",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "suriname2019_six_months_2000_2019",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative exchange rate pass-through to inflation over six months, 2000–19",
+    "unit": "per cent change in inflation for one per cent depreciation of the exchange rate (footnote 2, p.2, PDF p.3)",
+    "value_text": "around 0.6",
+    "low": null,
+    "high": null,
+    "point": 0.6,
+    "approximate": true,
+    "significant": null,
+    "horizon": "six months",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "suriname"
+    ],
+    "scope_text": "Suriname",
+    "sample": "Suriname, monthly, 2000–19.",
+    "method": "Monthly VAR, January 1980 to February 2019, 12 lags, year-on-year log differences, using the parallel-market SRD/USD rate.",
+    "conditions": [],
+    "caveats": [
+      "Pass-through was weaker in the 1980s. Recent windows show it declining, with large standard errors.",
+      "The sentence puts around before the six-month figures. StatCite reads around as carrying to the one-year figures in the same sentence."
+    ],
+    "quotes": [
+      "percent change in inflation for one percent depreciation in the exchange rate"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Country Report",
+      "number": "19/392",
+      "authors": [
+        "Shibata"
+      ],
+      "title": "Suriname: Selected Issues",
+      "year": 2019,
+      "url": "https://www.imf.org/-/media/files/publications/cr/2019/1surea2019002.pdf",
+      "printed_page": "3",
+      "pdf_page": 4,
+      "section": null,
+      "table_or_paragraph": "Paragraph 6 (p.3, PDF p.4). The unit is in footnote 2 (p.2, PDF p.3).",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "suriname2019_one_year_2000_2019",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative exchange rate pass-through to inflation over one year, 2000–19",
+    "unit": "per cent change in inflation for one per cent depreciation of the exchange rate (footnote 2, p.2, PDF p.3)",
+    "value_text": "0.7",
+    "low": null,
+    "high": null,
+    "point": 0.7,
+    "approximate": true,
+    "significant": null,
+    "horizon": "one year",
+    "horizon_basis": "stated",
+    "scope": [
+      "caribbean",
+      "suriname"
+    ],
+    "scope_text": "Suriname",
+    "sample": "Suriname, monthly, 2000–19.",
+    "method": "Monthly VAR, January 1980 to February 2019, 12 lags, year-on-year log differences, using the parallel-market SRD/USD rate.",
+    "conditions": [],
+    "caveats": [
+      "Pass-through was weaker in the 1980s. Recent windows show it declining, with large standard errors.",
+      "The sentence puts around before the six-month figures. StatCite reads around as carrying to the one-year figures in the same sentence."
+    ],
+    "quotes": [
+      "percent change in inflation for one percent depreciation in the exchange rate"
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Country Report",
+      "number": "19/392",
+      "authors": [
+        "Shibata"
+      ],
+      "title": "Suriname: Selected Issues",
+      "year": 2019,
+      "url": "https://www.imf.org/-/media/files/publications/cr/2019/1surea2019002.pdf",
+      "printed_page": "3",
+      "pdf_page": 4,
+      "section": null,
+      "table_or_paragraph": "Paragraph 6 (p.3, PDF p.4). The unit is in footnote 2 (p.2, PDF p.3).",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "carriere_swallow2016_advanced",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Two-year cumulative pass-through to headline CPI, advanced economies",
+    "unit": "cumulative response of headline CPI to the nominal effective exchange rate",
+    "value_text": "0.13",
+    "low": null,
+    "high": null,
+    "point": 0.13,
+    "approximate": false,
+    "significant": null,
+    "horizon": "two years, cumulative",
+    "horizon_basis": "stated",
+    "scope": [
+      "advanced"
+    ],
+    "scope_text": "advanced economies in the paper's sample",
+    "sample": "31 advanced and 31 emerging economies, monthly, January 2000 to December 2015. The sample has no Caribbean economies.",
+    "method": "Local projections.",
+    "conditions": [],
+    "caveats": [],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/16/240",
+      "authors": [
+        "Carrière-Swallow",
+        "Gruss",
+        "Magud",
+        "Valencia"
+      ],
+      "title": "Monetary Policy Credibility and Exchange Rate Pass-Through",
+      "year": 2016,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2016/wp16240.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12, with Figure 3A",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "carriere_swallow2016_emerging",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Two-year cumulative pass-through to headline CPI, emerging economies",
+    "unit": "cumulative response of headline CPI to the nominal effective exchange rate",
+    "value_text": "0.39",
+    "low": null,
+    "high": null,
+    "point": 0.39,
+    "approximate": false,
+    "significant": null,
+    "horizon": "two years, cumulative",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging"
+    ],
+    "scope_text": "emerging economies in the paper's sample",
+    "sample": "31 advanced and 31 emerging economies, monthly, January 2000 to December 2015. The sample has no Caribbean economies.",
+    "method": "Local projections.",
+    "conditions": [],
+    "caveats": [],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/16/240",
+      "authors": [
+        "Carrière-Swallow",
+        "Gruss",
+        "Magud",
+        "Valencia"
+      ],
+      "title": "Monetary Policy Credibility and Exchange Rate Pass-Through",
+      "year": 2016,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2016/wp16240.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12, with Figure 3A",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "carriere_swallow2016_asia",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative pass-through to headline CPI, emerging Asia",
+    "unit": "cumulative response of headline CPI to the nominal effective exchange rate",
+    "value_text": "0.2",
+    "low": null,
+    "high": null,
+    "point": 0.2,
+    "approximate": false,
+    "significant": null,
+    "horizon": "24 months",
+    "horizon_basis": "believed",
+    "scope": [
+      "emerging",
+      "asia"
+    ],
+    "scope_text": "emerging Asia, among the emerging markets in the paper's sample",
+    "sample": "31 advanced and 31 emerging economies, monthly, January 2000 to December 2015. The sample has no Caribbean economies.",
+    "method": "Local projections.",
+    "conditions": [],
+    "caveats": [
+      "The sentence that gives the regional figures states no horizon. Figure 3A matches 24 months, so the horizon is believed, not stated."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/16/240",
+      "authors": [
+        "Carrière-Swallow",
+        "Gruss",
+        "Magud",
+        "Valencia"
+      ],
+      "title": "Monetary Policy Credibility and Exchange Rate Pass-Through",
+      "year": 2016,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2016/wp16240.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12, with Figure 3A",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "carriere_swallow2016_latin_america",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative pass-through to headline CPI, emerging Latin America",
+    "unit": "cumulative response of headline CPI to the nominal effective exchange rate",
+    "value_text": "0.28",
+    "low": null,
+    "high": null,
+    "point": 0.28,
+    "approximate": false,
+    "significant": null,
+    "horizon": "24 months",
+    "horizon_basis": "believed",
+    "scope": [
+      "emerging",
+      "latin_america"
+    ],
+    "scope_text": "emerging Latin America, among the emerging markets in the paper's sample",
+    "sample": "31 advanced and 31 emerging economies, monthly, January 2000 to December 2015. The sample has no Caribbean economies.",
+    "method": "Local projections.",
+    "conditions": [],
+    "caveats": [
+      "The sentence that gives the regional figures states no horizon. Figure 3A matches 24 months, so the horizon is believed, not stated."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/16/240",
+      "authors": [
+        "Carrière-Swallow",
+        "Gruss",
+        "Magud",
+        "Valencia"
+      ],
+      "title": "Monetary Policy Credibility and Exchange Rate Pass-Through",
+      "year": 2016,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2016/wp16240.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12, with Figure 3A",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "carriere_swallow2016_europe",
+    "family": "exchange_rate_pass_through",
+    "parameter": "Cumulative pass-through to headline CPI, emerging Europe",
+    "unit": "cumulative response of headline CPI to the nominal effective exchange rate",
+    "value_text": "0.5",
+    "low": null,
+    "high": null,
+    "point": 0.5,
+    "approximate": false,
+    "significant": null,
+    "horizon": "24 months",
+    "horizon_basis": "believed",
+    "scope": [
+      "emerging",
+      "europe"
+    ],
+    "scope_text": "emerging Europe, among the emerging markets in the paper's sample",
+    "sample": "31 advanced and 31 emerging economies, monthly, January 2000 to December 2015. The sample has no Caribbean economies.",
+    "method": "Local projections.",
+    "conditions": [],
+    "caveats": [
+      "The sentence that gives the regional figures states no horizon. Figure 3A matches 24 months, so the horizon is believed, not stated."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/16/240",
+      "authors": [
+        "Carrière-Swallow",
+        "Gruss",
+        "Magud",
+        "Valencia"
+      ],
+      "title": "Monetary Policy Credibility and Exchange Rate Pass-Through",
+      "year": 2016,
+      "url": "https://www.imf.org/external/pubs/ft/wp/2016/wp16240.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12, with Figure 3A",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_average_em",
+    "family": "interest_growth_differential",
+    "parameter": "Interest-growth differential (r−g), full-sample average, emerging markets",
+    "unit": "per cent",
+    "value_text": "−8½",
+    "low": null,
+    "high": null,
+    "point": -8.5,
+    "approximate": false,
+    "significant": null,
+    "horizon": "full-sample average",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging"
+    ],
+    "scope_text": "emerging markets (EMs)",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "10",
+      "pdf_page": 10,
+      "section": null,
+      "table_or_paragraph": "Text on page 10",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_average_lidc",
+    "family": "interest_growth_differential",
+    "parameter": "Interest-growth differential (r−g), full-sample average, low-income developing countries",
+    "unit": "per cent",
+    "value_text": "−9½",
+    "low": null,
+    "high": null,
+    "point": -9.5,
+    "approximate": false,
+    "significant": null,
+    "horizon": "full-sample average",
+    "horizon_basis": "stated",
+    "scope": [
+      "low_income"
+    ],
+    "scope_text": "low-income developing countries (LIDCs)",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "10",
+      "pdf_page": 10,
+      "section": null,
+      "table_or_paragraph": "Text on page 10",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_iqr_pre_gfc",
+    "family": "interest_growth_differential",
+    "parameter": "Interquartile range of r−g across the sample, before the global financial crisis",
+    "unit": "percentage points",
+    "value_text": "about 11",
+    "low": null,
+    "high": null,
+    "point": 11,
+    "approximate": true,
+    "significant": null,
+    "horizon": "before the global financial crisis",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging",
+      "low_income"
+    ],
+    "scope_text": "emerging markets and low-income developing countries, as one sample",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured.",
+      "The figure measures a spread. StatCite gives it no low or high bound."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "11",
+      "pdf_page": 11,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_iqr_post_gfc",
+    "family": "interest_growth_differential",
+    "parameter": "Interquartile range of r−g across the sample, after the global financial crisis",
+    "unit": "percentage points",
+    "value_text": "about 6½",
+    "low": null,
+    "high": null,
+    "point": 6.5,
+    "approximate": true,
+    "significant": null,
+    "horizon": "after the global financial crisis",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging",
+      "low_income"
+    ],
+    "scope_text": "emerging markets and low-income developing countries, as one sample",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured.",
+      "The figure measures a spread. StatCite gives it no low or high bound."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "11",
+      "pdf_page": 11,
+      "section": null,
+      "table_or_paragraph": "Text on page 11",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_persistence",
+    "family": "interest_growth_differential",
+    "parameter": "Persistence of r−g, AR(1) coefficient, on average",
+    "unit": "AR(1) coefficient",
+    "value_text": "0.3 to 0.4",
+    "low": 0.3,
+    "high": 0.4,
+    "point": null,
+    "approximate": false,
+    "significant": null,
+    "horizon": "on average",
+    "horizon_basis": "stated",
+    "scope": [
+      "emerging",
+      "low_income"
+    ],
+    "scope_text": "emerging markets and low-income developing countries, as one sample",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  },
+  {
+    "id": "moreno_badia2021_within_country_sd",
+    "family": "interest_growth_differential",
+    "parameter": "Within-country standard deviation of r−g",
+    "unit": "percentage points",
+    "value_text": "about 10",
+    "low": null,
+    "high": null,
+    "point": 10,
+    "approximate": true,
+    "significant": null,
+    "horizon": null,
+    "horizon_basis": "not_recorded",
+    "scope": [
+      "emerging",
+      "low_income"
+    ],
+    "scope_text": "emerging markets and low-income developing countries, as one sample",
+    "sample": "150 economies (92 EM, 58 LIDC), 1971–2018, unbalanced. Coverage reaches 90 per cent of GDP only from the mid-1990s.",
+    "method": "r−g is defined as (i−γ)/(1+γ), where i is the effective interest bill over average debt.",
+    "conditions": [],
+    "caveats": [
+      "Debt is central government debt in about two-thirds of cases.",
+      "Valuation effects are not captured."
+    ],
+    "source": {
+      "publisher": "International Monetary Fund",
+      "series": "IMF Working Paper",
+      "number": "WP/21/229",
+      "authors": [
+        "Moreno Badia",
+        "Gamboa Arbelaez",
+        "Xiang"
+      ],
+      "title": "Debt Dynamics in Emerging and Developing Economies: Is R-G a Red Herring?",
+      "year": 2021,
+      "url": "https://www.imf.org/-/media/files/publications/wp/2021/english/wpiea2021229-print-pdf.pdf",
+      "printed_page": "12",
+      "pdf_page": 12,
+      "section": null,
+      "table_or_paragraph": "Text on page 12",
+      "read_on": "2026-12-12",
+      "basis": "imf_published"
+    }
+  }
+]

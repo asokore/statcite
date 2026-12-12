@@ -7,6 +7,7 @@ import type { ToolDef } from "./tools.ts";
 import { MAX_STR_LEN } from "./tools.ts";
 import { asOfCapableIndicators } from "./core/series.ts";
 import { revisionRecords, forecastTrackRecord, methodRules, METHOD_RULE_IDS, LAB_SOURCES, HORIZONS, OUTTURN_MODES } from "./core/lab.ts";
+import { publishedParameterRanges, PARAMETER_FAMILIES, PARAMETER_SCOPES } from "./core/parameter-ranges.ts";
 
 type Json = Record<string, unknown>;
 
@@ -176,6 +177,71 @@ export const LAB_TOOLS: ToolDef[] = [
       additionalProperties: false,
     },
     handler: async (_ctx, args) => methodRules(str(args, "rule", false) || undefined),
+  },
+  {
+    name: "published_parameter_ranges",
+    title: "Published IMF parameter estimates and ranges (lab)",
+    description:
+      "Static, cited estimates and ranges that IMF publications print for fiscal multipliers, tax buoyancy, exchange rate pass-through and the interest-growth differential, read from seven IMF publications, including ECCU, Caribbean and Suriname studies. Each entry gives the figure as printed in value_text (with about or around, fractions and minus signs kept), numeric low, high or point where the text is unambiguous, the horizon, the scope, the sample and method, the conditions and caveats the source states, and a citation with the page or section. Point estimates stay point estimates. The tool chooses no value for you, and entries from different studies are not comparable without reading their conditions. It takes no country and makes no upstream request. Filter by family, scope or id, or pass nothing for all entries.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        family: { type: "string", enum: [...PARAMETER_FAMILIES], description: "Optional: one parameter family." },
+        scope: { type: "string", enum: [...PARAMETER_SCOPES], description: "Optional: entries whose scope includes this group. The ECCU and Suriname entries also carry caribbean, and the regional pass-through entries also carry emerging." },
+        id: { type: "string", description: "Optional: one entry id, as listed in an unfiltered result." },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        count: { type: "integer" },
+        filters: { type: "object", additionalProperties: true },
+        entries: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              family: { type: "string", enum: [...PARAMETER_FAMILIES] },
+              parameter: { type: "string" },
+              unit: { type: "string" },
+              value_text: { type: "string" },
+              low: { type: ["number", "null"] },
+              high: { type: ["number", "null"] },
+              point: { type: ["number", "null"] },
+              approximate: { type: "boolean" },
+              significant: { type: ["boolean", "null"] },
+              horizon: { type: ["string", "null"] },
+              horizon_basis: { type: "string", enum: ["stated", "believed", "not_recorded"] },
+              scope: { type: "array", items: { type: "string", enum: [...PARAMETER_SCOPES] } },
+              conditions: { type: "array", items: { type: "string" } },
+              caveats: { type: "array", items: { type: "string" } },
+              source: {
+                type: "object",
+                properties: {
+                  publisher: { type: "string" },
+                  title: { type: "string" },
+                  year: { type: "integer" },
+                  url: { type: "string" },
+                  read_on: { type: "string" },
+                  basis: { type: "string", enum: ["imf_published"] },
+                },
+                required: ["publisher", "title", "year", "url", "read_on", "basis"],
+                additionalProperties: true,
+              },
+            },
+            required: ["id", "family", "parameter", "unit", "value_text", "low", "high", "point", "approximate", "significant", "horizon", "horizon_basis", "scope", "conditions", "caveats", "source"],
+            additionalProperties: true,
+          },
+        },
+        notes: { type: "array", items: { type: "string" } },
+      },
+      required: ["count", "filters", "entries", "notes"],
+      additionalProperties: true,
+    },
+    handler: async (_ctx, args) =>
+      publishedParameterRanges(str(args, "family", false) || undefined, str(args, "scope", false) || undefined, str(args, "id", false) || undefined),
   },
 ];
 

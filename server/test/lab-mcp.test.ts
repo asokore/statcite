@@ -241,8 +241,9 @@ test("/mcp does not serve the lab tools", async () => {
 // --- Lab and combined routes ---
 
 test("/lab/mcp lists only the lab tools, /all/mcp lists the 12 core tools plus the lab tools", async () => {
-  assert.deepEqual(await toolNames("/lab/mcp"), ["revision_records", "forecast_track_record", "method_rules"]);
-  assert.deepEqual(await toolNames("/all/mcp"), [...CORE_NAMES, "revision_records", "forecast_track_record", "method_rules"]);
+  const lab = ["revision_records", "forecast_track_record", "method_rules", "published_parameter_ranges"];
+  assert.deepEqual(await toolNames("/lab/mcp"), lab);
+  assert.deepEqual(await toolNames("/all/mcp"), [...CORE_NAMES, ...lab]);
   assert.equal(CORE_NAMES.length, 12);
 });
 

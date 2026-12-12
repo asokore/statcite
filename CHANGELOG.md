@@ -85,6 +85,25 @@ longer say the lab carries no evaluation of forecasts. The lab coverage
 refusal now opens with the coverage sentence the lab text uses. `/mcp` is
 unchanged.
 
+A fourth lab tool, `published_parameter_ranges`, lists 46 estimates and
+ranges printed in seven IMF publications for fiscal multipliers, tax
+buoyancy, exchange rate pass-through and the interest-growth differential,
+among them studies of the ECCU, the Caribbean and Suriname. Each entry keeps
+the figure as printed, with "about" or "around", fractions and minus signs, restates it
+as numbers where the text is unambiguous, and carries its horizon, scope,
+sample, method, the conditions and caveats its source states, and a citation
+with the page, or the chapter for an HTML source. Point estimates stay point
+estimates, and no range is built from them. A regional horizon that the
+source does not state is marked as believed, and a horizon the source does
+not give, or that StatCite's reading notes did not record, is null and
+marked not_recorded. Where an IMF document restates
+another study, the entry names that study. The tool filters by family, scope
+or id and chooses no value for the user. Its data is static, read on
+2026-12-12, so it makes no upstream request and weighs nothing in the batch
+work budget. The lab instructions now say which lab tools read live and that
+the country coverage applies to the lab tools that take a country. `/mcp` is
+unchanged.
+
 The IMF licence line and the `imf_weo` and `imf_sdmx_vintage` ledger notes now
 say that commercial reuse of IMF data needs the IMF's permission, requested at
 copyright@imf.org, as the Data section of the IMF's terms states. The

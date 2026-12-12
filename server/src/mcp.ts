@@ -358,7 +358,11 @@ const LAB_INSTRUCTIONS =
   "forecast_track_record evaluates IMF forecasts. For one indicator and country it compares the April and October forecasts of each target year, made the year before and in the year itself, with an outturn, and gives each error as forecast minus outturn with a summary per horizon: n, mean error, mean absolute error, root mean squared error and years over-predicted. " +
   "Every value in it names its cited edition. It ranks nothing and runs no significance test. " +
   "method_rules gives the cited definitions behind both tools: what an edition is, first release, the actual or projection boundary, the base-year flag, missing editions and the outturn rule. " +
+  "published_parameter_ranges lists estimates and ranges that IMF publications print for fiscal multipliers, tax buoyancy, exchange rate pass-through and the interest-growth differential. " +
+  "Each entry gives the figure as printed, its conditions and caveats, and a citation with the page or section. It chooses no value for the user, and entries from different studies are not comparable without reading their conditions. " +
+  "The tool's data is static, read from the IMF documents on 2026-12-12, and it makes no upstream request. revision_records and forecast_track_record read their values live. " +
   "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. " +
+  "That coverage applies to the lab tools that take a country. published_parameter_ranges takes none. " +
   "The core StatCite tools are served at /mcp, and /all/mcp serves both sets. " +
   "Free service, please keep request volumes reasonable.";
 
@@ -366,7 +370,10 @@ const ALL_INSTRUCTIONS =
   INSTRUCTIONS +
   " This endpoint also serves the lab tools. revision_records lists the value of one indicator, country and year in every IMF WEO edition StatCite can reach, each value with its own citation, and missing editions listed as missing, never filled. " +
   "forecast_track_record compares the IMF WEO forecasts of each target year with an outturn and reports the errors, forecast minus outturn, with a summary per horizon. " +
-  "method_rules gives the cited definitions behind both. The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.";
+  "method_rules gives the cited definitions behind both. " +
+  "published_parameter_ranges lists, from static data, estimates and ranges that IMF publications print for fiscal multipliers, tax buoyancy, exchange rate pass-through and the interest-growth differential, each with its conditions, caveats and a citation to the page, or to the chapter where the source has no page numbers. It chooses no value for the user. " +
+  "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. " +
+  "That coverage applies to the lab tools that take a country.";
 
 const LAB_TOOL_SET = [...LAB_TOOLS];
 const ALL_TOOL_SET = [...TOOLS, ...LAB_TOOLS];
@@ -379,8 +386,8 @@ export const LAB_SURFACE: McpSurface = {
   serverInfo: {
     ...SERVER_INFO,
     name: "statcite-lab",
-    title: "StatCite Lab, WEO edition records and forecast errors",
-    description: "Every reachable IMF WEO edition of one figure, each value with its own citation, and the errors of the WEO forecasts against an outturn.",
+    title: "StatCite Lab, WEO edition records, forecast errors and published parameter ranges",
+    description: "Every reachable IMF WEO edition of one figure, each value with its own citation, the errors of the WEO forecasts against an outturn, and parameter estimates and ranges printed in IMF publications.",
   },
   // The core prompts direct the client to tools this route does not serve.
   prompts: [],
@@ -390,9 +397,9 @@ export const LAB_SURFACE: McpSurface = {
   getDescriptor: () => ({
     error: GET_ERROR,
     mcp: mcpDescriptor("statcite-lab"),
-    service: "StatCite Lab: the value of one indicator, country and year in every IMF World Economic Outlook edition StatCite can reach, each with its own citation, the errors of the WEO forecasts against an outturn, and the cited definitions behind both.",
+    service: "StatCite Lab: the value of one indicator, country and year in every IMF World Economic Outlook edition StatCite can reach, each with its own citation, the errors of the WEO forecasts against an outturn, the cited definitions behind both, and parameter estimates and ranges printed in IMF publications, each with its conditions and a citation to the page, or to the chapter where the source has no page numbers.",
     tools: LAB_TOOL_SET.map((t) => t.name),
-    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.",
+    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. That coverage applies to the lab tools that take a country.",
     core_endpoint: "https://statcite.com/mcp",
     combined_endpoint: "https://statcite.com/all/mcp",
     docs: "https://statcite.com/docs#lab",
@@ -409,16 +416,16 @@ export const ALL_SURFACE: McpSurface = {
     ...SERVER_INFO,
     name: "statcite-all",
     title: "StatCite, core and lab tools",
-    description: "Official economic statistics with citations, verification of claimed figures, and the lab's WEO edition records and forecast errors.",
+    description: "Official economic statistics with citations, verification of claimed figures, and the lab's WEO edition records, forecast errors and published parameter ranges.",
   },
   prompts: PROMPTS,
   resources: RESOURCES,
   getDescriptor: () => ({
     error: GET_ERROR,
     mcp: mcpDescriptor("statcite-all"),
-    service: "Every StatCite tool on one endpoint: official economic statistics with citations from the World Bank, IMF, BIS, ECB and Caribbean central banks, verification of claimed figures, and the lab's WEO edition records and forecast errors.",
+    service: "Every StatCite tool on one endpoint: official economic statistics with citations from the World Bank, IMF, BIS, ECB and Caribbean central banks, verification of claimed figures, and the lab's WEO edition records, forecast errors and published parameter ranges.",
     tools: ALL_TOOL_SET.map((t) => t.name),
-    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.",
+    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. That coverage applies to the lab tools that take a country.",
     core_endpoint: "https://statcite.com/mcp",
     lab_endpoint: "https://statcite.com/lab/mcp",
     docs: "https://statcite.com/docs#lab",
@@ -591,7 +598,8 @@ function batchWorkWeight(m: unknown, surface: McpSurface = MAIN_SURFACE): number
   const name = msg.params?.name;
   // Lab tools are weighted only where they are served, so /mcp's budget is
   // exactly what it was. revision_records and forecast_track_record each read
-  // one DBnomics request plus one per IMF dated vintage.
+  // one DBnomics request plus one per IMF dated vintage. method_rules and
+  // published_parameter_ranges serve static data and weigh nothing.
   if (typeof name === "string" && surface.toolByName.has(name) && labToolByName.has(name)) {
     return name === "revision_records" || name === "forecast_track_record" ? 1 + Object.keys(IMF_VINTAGE_FLOWS).length : 0;
   }
