@@ -6,7 +6,7 @@ import { ToolError } from "./core/types.ts";
 import type { ToolDef } from "./tools.ts";
 import { MAX_STR_LEN } from "./tools.ts";
 import { asOfCapableIndicators } from "./core/series.ts";
-import { assertLabArgsCovered, revisionRecords, methodRules, METHOD_RULE_IDS, LAB_SOURCES } from "./core/lab.ts";
+import { revisionRecords, methodRules, METHOD_RULE_IDS, LAB_SOURCES } from "./core/lab.ts";
 
 type Json = Record<string, unknown>;
 
@@ -19,15 +19,6 @@ function str(args: Json, key: string, required = true): string {
   if (typeof v !== "string") throw new ToolError(`Parameter '${key}' must be a string.`);
   if (v.length > MAX_STR_LEN) throw new ToolError(`Parameter '${key}' is too long (max ${MAX_STR_LEN} characters).`);
   return v;
-}
-
-/** Every lab handler runs behind the coverage scan, so the check cannot be
- * forgotten on a tool added later. */
-function covered(handler: (ctx: Ctx, args: Json) => Promise<unknown>): (ctx: Ctx, args: Json) => Promise<unknown> {
-  return async (ctx, args) => {
-    assertLabArgsCovered(args);
-    return handler(ctx, args);
-  };
 }
 
 // A lab citation carries what differs from value to value. The licence is in
@@ -66,7 +57,7 @@ export const LAB_TOOLS: ToolDef[] = [
     name: "revision_records",
     title: "WEO edition records for one figure (lab)",
     description:
-      `For one indicator, country and year, list the value in every IMF World Economic Outlook edition StatCite can reach, from 2008-04 to the current edition. Each value carries its own citation naming the edition, the series id and the retrieval date. Where the IMF's dated vintage states them, a record also carries BASE_YEAR and LATEST_ACTUAL_ANNUAL_DATA, and the year is classified as actual or projection against them. An edition StatCite cannot reach is listed as missing with the reason, never filled. Each record's source names its block in sources, which gives the licence, terms and attribution format once for every value from that source. The records carry no score. Indicators: ${asOfCapableIndicators().join(", ")}. Some jurisdictions and all aggregates are not covered by the lab tools. Definitions: method_rules.`,
+      `For one indicator, country and year, list the value in every IMF World Economic Outlook edition StatCite can reach, from 2008-04 to the current edition. Each value carries its own citation naming the edition, the series id and the retrieval date. Where the IMF's dated vintage states them, a record also carries BASE_YEAR and LATEST_ACTUAL_ANNUAL_DATA, and the year is classified as actual or projection against them. An edition StatCite cannot reach is listed as missing with the reason, never filled. Each record's source names its block in sources, which gives the licence, terms and attribution format once for every value from that source. The records carry no score. Indicators: ${asOfCapableIndicators().join(", ")}. The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. Definitions: method_rules.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -105,7 +96,7 @@ export const LAB_TOOLS: ToolDef[] = [
       required: ["indicator", "country", "year", "sources", "records", "notes"],
       additionalProperties: true,
     },
-    handler: covered(async (ctx, args) => revisionRecords(ctx, str(args, "indicator"), str(args, "country"), str(args, "year"))),
+    handler: async (ctx, args) => revisionRecords(ctx, str(args, "indicator"), str(args, "country"), str(args, "year")),
   },
   {
     name: "method_rules",
@@ -119,7 +110,7 @@ export const LAB_TOOLS: ToolDef[] = [
       },
       additionalProperties: false,
     },
-    handler: covered(async (_ctx, args) => methodRules(str(args, "rule", false) || undefined)),
+    handler: async (_ctx, args) => methodRules(str(args, "rule", false) || undefined),
   },
 ];
 

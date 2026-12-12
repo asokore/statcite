@@ -27,7 +27,7 @@
 
 import type { Ctx } from "./types.ts";
 import { ToolError, today } from "./types.ts";
-import { resolveCountry, suggestCountries, COUNTRIES, type Country } from "./countries.ts";
+import { resolveCountry, suggestCountries, type Country } from "./countries.ts";
 import { getIndicatorDef } from "./indicators.ts";
 import { asOfCapableIndicators, dbnomicsCodeForEdition, olderSubjectCodeDetail, IMF_VINTAGE_FLOWS, imfVintageLabel } from "./series.ts";
 import { retrievedVia } from "./citations.ts";
@@ -40,79 +40,23 @@ import { hostStateOf, isTransientUpstreamError } from "./upstream.ts";
 
 // --- Coverage ---
 
-/** Economies the lab tools do not cover. Data, so the guard is one line to
- * audit. The neutral refusal below states no reason, by design. */
-const LAB_EXCLUDED_ISO3: ReadonlySet<string> = new Set(["BRB"]);
-
-/** The one message every coverage refusal uses, whatever triggered it. */
+/** The one message every coverage refusal uses. */
 export const LAB_NOT_COVERED_MESSAGE =
-  "The lab tools do not cover this request. Some jurisdictions and all regional or income aggregates are outside their coverage. Single economies outside that set can be queried.";
-
-const fold = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-/** Codes and name forms of every excluded economy, derived from the country
- * table so a renamed row cannot slip past a hand-written list. */
-const EXCLUDED = COUNTRIES.filter((c) => LAB_EXCLUDED_ISO3.has(c.iso3)).map((c) => ({
-  codes: new Set([c.iso3.toLowerCase(), c.iso2.toLowerCase()]),
-  // The name with spaces removed, and a stem two letters short of it, so a
-  // typo near the end or an inflected form is caught as well.
-  stems: (() => {
-    const n = fold(c.name).replace(/ /g, "");
-    return [n, n.slice(0, Math.max(5, n.length - 2))];
-  })(),
-}));
+  "The lab tools cover single economies. Regional and income aggregates, and codes StatCite cannot verify, are outside their coverage.";
 
 function refuseCoverage(): never {
   throw new ToolError(LAB_NOT_COVERED_MESSAGE, { not_covered: true }, "invalid_request");
 }
 
-/** True when free text names an excluded economy by code or by name. */
-function namesExcluded(text: string): boolean {
-  const f = fold(text);
-  if (!f) return false;
-  const compact = f.replace(/ /g, "");
-  const tokens = f.split(" ");
-  return EXCLUDED.some((e) => e.stems.some((s) => s.length >= 4 && compact.includes(s)) || tokens.some((t) => e.codes.has(t)));
-}
-
-/** Scan every string anywhere in a lab tool's arguments. Runs before the
- * handler on every lab tool, so a tool added later is covered without a
- * per-tool check, and a country passed under an unexpected key is still seen. */
-export function assertLabArgsCovered(value: unknown, depth = 0): void {
-  if (depth > 4) refuseCoverage();
-  if (typeof value === "string") {
-    if (namesExcluded(value)) refuseCoverage();
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const v of value) assertLabArgsCovered(v, depth + 1);
-    return;
-  }
-  if (value && typeof value === "object") {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (namesExcluded(k)) refuseCoverage();
-      assertLabArgsCovered(v, depth + 1);
-    }
-  }
-}
-
 /**
- * Resolve a country for a lab tool, failing closed. Refused: an excluded
- * economy by code or name, every aggregate (StatCite cannot show that an
- * aggregate leaves an excluded economy out), and any code the country table
+ * Resolve a country for a lab tool, failing closed. Refused: every aggregate,
+ * because the lab maps single economies only, and any code the country table
  * does not know (an unverified pass-through could be anything).
  */
 export function labCountry(input: string): Country {
-  if (namesExcluded(input)) refuseCoverage();
   const c = resolveCountry(input);
   if (!c) {
-    const suggestions = suggestCountries(input).filter((s) => !namesExcluded(s));
+    const suggestions = suggestCountries(input);
     throw new ToolError(
       `Could not resolve country '${input}'. Use an ISO3 code (e.g. USA, JAM, DEU) or a standard English name.` +
         (suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : ""),
@@ -120,14 +64,8 @@ export function labCountry(input: string): Country {
       "unknown_country",
     );
   }
-  if (c.unverified || c.aggregate || isLabExcluded(c)) refuseCoverage();
+  if (c.unverified || c.aggregate) refuseCoverage();
   return c;
-}
-
-/** True when a resolved country is outside lab coverage by its code or by
- * its name. Each half is tested on its own. */
-export function isLabExcluded(c: { iso3: string; name: string }): boolean {
-  return LAB_EXCLUDED_ISO3.has(c.iso3) || namesExcluded(c.name);
 }
 
 // --- Editions ---
@@ -341,11 +279,12 @@ export function datasetWithEditionInWords(datasetName: string, edition: string):
  * hold it. It says what StatCite knows: the edition is the current one on the
  * calendar, StatCite has no dated vintage for it, and DBnomics has not loaded
  * it. It says nothing about whether the IMF has published it. "Has not loaded
- * it" is said only when DBnomics reports the whole dataset unloadable. */
+ * it" is said only when DBnomics reports the whole dataset unloadable, and
+ * then DBnomics's own message is left out, because it says the same thing. */
 export function newestEditionDetail(edition: string, dbnomicsError: string | undefined, reported: string): string {
   const head = `${edition} (${editionInWords(edition)}) is the current edition on the April and October calendar. StatCite has no dated vintage for it yet`;
   return dbnomicsError && /could not load dataset/i.test(dbnomicsError)
-    ? `${head}, and DBnomics has not loaded it. ${reported}`
+    ? `${head}, and DBnomics has not loaded it.`
     : `${head}. ${reported}`;
 }
 

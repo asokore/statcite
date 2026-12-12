@@ -356,14 +356,14 @@ const LAB_INSTRUCTIONS =
   "Where the IMF's dated vintage states them, a record also carries BASE_YEAR and LATEST_ACTUAL_ANNUAL_DATA. " +
   "method_rules gives the cited definitions behind the records: what an edition is, first release, the actual or projection boundary, the base-year flag and missing editions. " +
   "The records list published values only. They carry no score and no evaluation of forecasts. " +
-  "Some jurisdictions and all regional or income aggregates are not covered by the lab tools. " +
+  "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. " +
   "The core StatCite tools are served at /mcp, and /all/mcp serves both sets. " +
   "Free service, please keep request volumes reasonable.";
 
 const ALL_INSTRUCTIONS =
   INSTRUCTIONS +
   " This endpoint also serves the lab tools. revision_records lists the value of one indicator, country and year in every IMF WEO edition StatCite can reach, each value with its own citation, and missing editions listed as missing, never filled. " +
-  "method_rules gives the cited definitions behind those records. Some jurisdictions and all regional or income aggregates are not covered by the lab tools.";
+  "method_rules gives the cited definitions behind those records. The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.";
 
 const LAB_TOOL_SET = [...LAB_TOOLS];
 const ALL_TOOL_SET = [...TOOLS, ...LAB_TOOLS];
@@ -389,7 +389,7 @@ export const LAB_SURFACE: McpSurface = {
     mcp: mcpDescriptor("statcite-lab"),
     service: "StatCite Lab: the value of one indicator, country and year in every IMF World Economic Outlook edition StatCite can reach, each with its own citation, plus the cited definitions behind those records.",
     tools: LAB_TOOL_SET.map((t) => t.name),
-    coverage: "Some jurisdictions and all regional or income aggregates are not covered by the lab tools.",
+    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.",
     core_endpoint: "https://statcite.com/mcp",
     combined_endpoint: "https://statcite.com/all/mcp",
     docs: "https://statcite.com/docs#lab",
@@ -415,7 +415,7 @@ export const ALL_SURFACE: McpSurface = {
     mcp: mcpDescriptor("statcite-all"),
     service: "Every StatCite tool on one endpoint: official economic statistics with citations from the World Bank, IMF, BIS, ECB and Caribbean central banks, verification of claimed figures, and the lab's WEO edition records.",
     tools: ALL_TOOL_SET.map((t) => t.name),
-    coverage: "Some jurisdictions and all regional or income aggregates are not covered by the lab tools.",
+    coverage: "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.",
     core_endpoint: "https://statcite.com/mcp",
     lab_endpoint: "https://statcite.com/lab/mcp",
     docs: "https://statcite.com/docs#lab",

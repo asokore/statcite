@@ -22,9 +22,10 @@ the six indicators with dated WEO editions and reads values live, with one
 DBnomics request for every edition held there plus one request per IMF dated
 vintage. The second, `method_rules`, returns static, cited definitions of
 edition, first release, the actual or projection boundary, the base-year flag
-and missing editions. Some jurisdictions, and all regional or income
-aggregates, are not covered by the lab tools. `/lab/mcp` serves no prompts
-and no resources. Each lab citation names its edition in words and points at
+and missing editions. The lab tools cover the single economies in
+StatCite's country table. Regional and income aggregates are not covered by
+the lab tools. `/lab/mcp` serves no prompts and no resources. Each lab
+citation names its edition in words and points at
 that edition's own DBnomics series or IMF vintage URL, and lab citations carry
 no `export_formats`. The DBnomics request asks for `metadata=false`. Measured
 live for USA `gdp_growth` 2007, the DBnomics body fell from 278,180 to 55,043

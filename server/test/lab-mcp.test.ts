@@ -24,7 +24,7 @@ import { _clearMemCache } from "../src/core/upstream.ts";
 import { IMF_VINTAGE_FLOWS, dbnomicsCodeForEdition, imfVintageCitation } from "../src/core/series.ts";
 import { TOOLS } from "../src/tools.ts";
 import { LAB_TOOLS } from "../src/lab-tools.ts";
-import { weoEditionsBetween, assertLabArgsCovered, isLabExcluded, API_URL_FROM_SOURCE_URL, newestEditionDetail, datasetWithEditionInWords } from "../src/core/lab.ts";
+import { weoEditionsBetween, API_URL_FROM_SOURCE_URL, newestEditionDetail, datasetWithEditionInWords, editionInWords } from "../src/core/lab.ts";
 import { IMF_LICENSE, dbnomicsCitation } from "../src/core/citations.ts";
 import { dbnomicsSeriesApiUrl } from "../src/adapters/dbnomics.ts";
 import { expectedWeoEdition } from "../src/core/weo-calendar.ts";
@@ -249,10 +249,21 @@ test("each route has its own instructions, server name and GET description", asy
   assert.ok(!/verify_claims/.test(lab.instructions), "lab instructions must not direct clients to tools the route does not serve");
   assert.ok(all.instructions.startsWith(main.instructions), "/all/mcp keeps the core instructions and adds the lab paragraph");
   assert.match(JSON.parse(lab.get).mcp.name, /statcite-lab/);
-  // Public text names no excluded jurisdiction and gives no reason.
+  // Every public lab text states the coverage the same way.
   for (const t of [lab.instructions, lab.get, all.get, all.instructions.slice(main.instructions.length)]) {
-    assert.ok(!/barbad/i.test(t), `public lab text names an excluded jurisdiction: ${t}`);
-    assert.match(t, /not covered by the lab tools/);
+    assert.match(t, COVERAGE_SENTENCE);
+  }
+});
+
+const COVERAGE_SENTENCE = /The lab tools cover the single economies in StatCite's country table\. Regional and income aggregates are not covered by the lab tools\./;
+
+test("the lab tool descriptions state coverage the same way, and no public lab text says some jurisdictions are excluded", async () => {
+  for (const path of LAB_ROUTES) {
+    const list = await rpc(path, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const rr = list.json.result.tools.find((t: { name: string }) => t.name === "revision_records");
+    assert.ok(rr, `${path} lists no revision_records`);
+    assert.match(rr.description, COVERAGE_SENTENCE);
+    assert.doesNotMatch(list.text, /some jurisdictions/i, `${path} tools/list still says some jurisdictions are excluded`);
   }
 });
 
@@ -364,12 +375,19 @@ for (const path of LAB_ROUTES) {
     const ctx = { now: () => new Date(`${payload.records.find((r: any) => r.citation).citation.retrieved_at}T12:00:00Z`) } as any;
     const seriesName = `${payload.label}, ${payload.country.name}`;
     const fields = ["dataset", "series_id", "source_url", "retrieved_at", "citation_text"] as const;
-    for (const rec of payload.records.filter((r: any) => r.status === "value")) {
+    const valued = payload.records.filter((r: any) => r.status === "value");
+    assert.ok(valued.length > 0, "no value records, so the parity loop would test nothing");
+    for (const rec of valued) {
       const core =
         rec.source === "dbnomics_dated_edition"
           ? (() => {
               const [providerCode, datasetCode, seriesCode] = rec.citation.series_id.split("/");
-              return dbnomicsCitation(ctx, { providerName: "International Monetary Fund", providerCode, datasetCode, datasetName: rec.citation.dataset, seriesCode, seriesName });
+              // The raw name the stub served for this edition, built here
+              // without reading the output, so the dataset field is tested.
+              const raw = rec.edition < "2022-04" ? `WEO by countries (${rec.edition} release)` : "World Economic Outlook by countries";
+              const expected = rec.edition < "2022-04" ? `WEO by countries, ${editionInWords(rec.edition)}` : `World Economic Outlook by countries, ${editionInWords(rec.edition)}`;
+              assert.equal(datasetWithEditionInWords(raw, rec.edition), expected);
+              return dbnomicsCitation(ctx, { providerName: "International Monetary Fund", providerCode, datasetCode, datasetName: expected, seriesCode, seriesName });
             })()
           : imfVintageCitation(ctx, { flow: IMF_VINTAGE_FLOWS[rec.edition], key: "USA.NGDP_RPCH.A", seriesName, apiUrl: "" });
       for (const f of fields) assert.equal(rec.citation[f], core[f], `${rec.edition} ${f} differs from the core builder`);
@@ -414,7 +432,8 @@ for (const path of LAB_ROUTES) {
     assert.ok(r.missing_detail.includes(`${m === "04" ? "April" : "October"} ${y} edition`), r.missing_detail);
     assert.match(r.missing_detail, /is the current edition/);
     assert.match(r.missing_detail, /StatCite has no dated vintage for it yet/);
-    assert.match(r.missing_detail, /DBnomics has not loaded it/);
+    assert.match(r.missing_detail, /DBnomics has not loaded it\.$/);
+    assert.doesNotMatch(r.missing_detail, /Could not load/, "DBnomics's message repeats what the sentence already says");
     // Nothing about the IMF's own release of it, either way.
     assert.doesNotMatch(r.missing_detail, /publish|released|IMF has|not yet out/i, r.missing_detail);
     // The older gap keeps its plain wording.
@@ -430,7 +449,10 @@ test("the newest-edition detail says DBnomics has not loaded it only when DBnomi
   assert.doesNotMatch(loaded, /has not loaded/);
   const none = newestEditionDetail("2026-10", undefined, "DBnomics holds no series USA.X in WEO:2026-10.");
   assert.doesNotMatch(none, /has not loaded/);
-  assert.match(newestEditionDetail("2026-10", "Could not load dataset", "r"), /DBnomics has not loaded it\. r$/);
+  assert.equal(
+    newestEditionDetail("2026-10", "Could not load dataset", "DBnomics reported for WEO:2026-10: Could not load dataset"),
+    "2026-10 (October 2026 edition) is the current edition on the April and October calendar. StatCite has no dated vintage for it yet, and DBnomics has not loaded it.",
+  );
 });
 
 test("the dataset name states the edition once, in words", () => {
@@ -511,23 +533,10 @@ test("the IMF vintage map carries the April 2026 edition beside October 2025", (
   assert.deepEqual(weoEditionsBetween("2010-10", "2011-10"), ["2010-10", "2011-04", "2011-10"]);
 });
 
-// --- Coverage refusals ---
+// --- Coverage ---
 
-/** Misspellings the text scan does not catch but the country resolver
- * fuzzy-matches to an excluded economy. Only the resolved-ISO3 backstop in
- * labCountry refuses these, so they are what keeps that backstop tested. */
-const FUZZY_ONLY_INPUTS = ["Babados", "Barbdos", "Brabados", "Brbados"];
-
-const REFUSED_INPUTS = ["BRB", "BB", "brb", "Barbados", "barbados", "BARBADOS", "Barbadoss", ...FUZZY_ONLY_INPUTS, "LCN", "Latin America & Caribbean", "World", "XYZ"];
-
-test("the fuzzy-only inputs really do pass the text scan and resolve to an excluded economy", () => {
-  // If either half stops holding, these inputs no longer exercise the
-  // backstop and the refusal tests below would pass without it.
-  for (const s of FUZZY_ONLY_INPUTS) {
-    assert.doesNotThrow(() => assertLabArgsCovered({ country: s }), `${s} is caught by the text scan, so it does not test the backstop`);
-    assert.equal(resolveCountry(s)?.iso3, "BRB", `${s} no longer resolves to the excluded economy`);
-  }
-});
+/** Aggregates and codes the country table cannot verify are refused. */
+const REFUSED_INPUTS = ["LCN", "Latin America & Caribbean", "World", "XYZ"];
 
 for (const path of LAB_ROUTES) {
   for (const country of REFUSED_INPUTS) {
@@ -538,19 +547,21 @@ for (const path of LAB_ROUTES) {
       assert.equal(payload.details?.not_covered, true, JSON.stringify(payload));
       assert.equal(payload.code, "invalid_request");
       assert.equal(calls.length, 0, `refusal reached upstream: ${JSON.stringify(calls)}`);
-      // Neutral: the message states no reason and names nobody.
-      assert.ok(!/barbad/i.test(payload.error));
     });
   }
 
-  test(`${path} method_rules refuses an excluded jurisdiction in any argument`, async () => {
-    installStub();
-    for (const rule of ["BRB", "Barbados"]) {
-      const { payload, isError } = await tool(path, "method_rules", { rule });
-      assert.equal(isError, true);
-      assert.equal(payload.details?.not_covered, true, JSON.stringify(payload));
-    }
-  });
+  // Served since 12 December 2026. Every spelling the country table resolves
+  // to BRB reaches the upstream calls and returns records.
+  for (const country of ["BRB", "BB", "Barbados", "barbados", "Babados"]) {
+    test(`${path} revision_records serves Barbados as '${country}'`, async () => {
+      installStub();
+      const { payload, isError } = await tool(path, "revision_records", { indicator: "gdp_growth", country, year: "2023" });
+      assert.equal(isError, false, JSON.stringify(payload));
+      assert.equal(payload.country.iso3, "BRB");
+      assert.ok(calls.length > 0, "no upstream call was made");
+      assert.ok(payload.records.some((r: any) => r.status === "value"), "no value was returned");
+    });
+  }
 }
 
 test("a covered economy is not refused", async () => {
@@ -598,7 +609,6 @@ test("/lab/mcp serves no core resources, /all/mcp and /mcp still do", async () =
   for (const uri of ["statcite://registry/indicators", "statcite://registry/sources", "statcite://registry/sids"]) {
     const read = await rpc("/lab/mcp", { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri } });
     assert.ok(read.json.error, `/lab/mcp served ${uri}: ${read.text.slice(0, 200)}`);
-    assert.ok(!/barbad/i.test(read.text), `/lab/mcp resource error names an excluded jurisdiction: ${read.text}`);
   }
   for (const path of ["/all/mcp", "/mcp"]) {
     const list = await rpc(path, { jsonrpc: "2.0", id: 3, method: "resources/list" });
@@ -628,18 +638,9 @@ for (const path of LAB_ROUTES) {
         assert.ok(c.publisher && c.title);
       }
       assert.ok(["imf_published", "statcite_convention"].includes(r.basis));
-      assert.ok(!/barbad/i.test(r.text));
     }
     const one = await tool(path, "method_rules", { rule: "first_release" });
     assert.equal(one.payload.rules.length, 1);
     assert.equal(one.payload.rules[0].id, "first_release");
   });
 }
-
-test("lab coverage backstop: the code check and the name check each refuse on their own", () => {
-  // A resolved row whose code is excluded but whose name is not, and the
-  // reverse. Each half of isLabExcluded must catch its own case.
-  assert.equal(isLabExcluded({ iso3: "BRB", name: "Placeholder" }), true);
-  assert.equal(isLabExcluded({ iso3: "ZZZ", name: "Barbados" }), true);
-  assert.equal(isLabExcluded({ iso3: "JAM", name: "Jamaica" }), false);
-});

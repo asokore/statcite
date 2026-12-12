@@ -78,7 +78,7 @@ Args: indicator (gdp_growth, current_account_gdp, govt_debt_gdp, fiscal_balance_
 ### method_rules
 Args: rule? (edition, actual_or_projection, first_release, base_year_change, missing_editions). Static, cited text defining the terms revision_records uses. Each rule says whether it restates an IMF source (imf_published) or is a StatCite convention (statcite_convention).
 
-Some jurisdictions, and all regional or income aggregates, are not covered by the lab tools.
+The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools.
 
 ## REST endpoints (GET unless noted)
 
