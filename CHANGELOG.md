@@ -57,6 +57,34 @@ Worker, read from `wrangler tail` on 2026-11-28, cold `gdp_growth` calls used
 (seven others), and a cached call used 1 ms. `/mcp` and the core tools are
 unchanged.
 
+A third lab tool, `forecast_track_record`, evaluates IMF WEO forecasts. For
+one indicator and country it gives, for each target year y, the forecasts at
+four horizons (the April and October editions of y - 1 and of y) and an
+outturn for y. `outturn` is `first_autumn` by default, the value in the
+October edition of y + 1, or `latest`, the value in the newest edition
+StatCite reads from that October onward. If an edition newer than that one
+could not be read, the latest outturn is missing as `upstream_unavailable`
+and lists the unread editions, so an older edition never stands in. Each
+error is forecast minus outturn, in percentage points for these indicators,
+exact to the decimals the two published values carry up to 12 decimals, and
+plain floating point past that. Per horizon the summary gives n, the mean
+error, the mean absolute error, the root mean squared error and the number
+of years over-predicted, counts the included years whose IMF-vintage outturn
+is an estimate or projection, lists the years excluded with their reasons,
+and notes a sample under five years. Every value names its edition, cited once
+in an `editions` map in the shape `revision_records` uses, and its source,
+whose licence is in the `sources` block. Missing editions are listed with
+their reason and never filled. In `latest` mode a note says the outturn
+edition may be on a newer base year than the forecasts. The tool reads the
+same upstream requests as `revision_records`, through a reader the two now
+share, and weighs the same in the batch work budget. Apart from the
+reworded coverage refusal, `revision_records` output is unchanged, and its
+tests pass unmodified. `method_rules` gains the
+rule `outturn`, marked as a StatCite convention. The lab instructions no
+longer say the lab carries no evaluation of forecasts. The lab coverage
+refusal now opens with the coverage sentence the lab text uses. `/mcp` is
+unchanged.
+
 The IMF licence line and the `imf_weo` and `imf_sdmx_vintage` ledger notes now
 say that commercial reuse of IMF data needs the IMF's permission, requested at
 copyright@imf.org, as the Data section of the IMF's terms states. The

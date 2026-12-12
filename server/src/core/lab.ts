@@ -1,6 +1,8 @@
-// Lab tools: WEO edition records (revision_records) and the cited definitions
-// they rest on (method_rules). Served only on /lab/mcp and /all/mcp, never on
-// /mcp, whose tool list stays exactly as it was.
+// Lab tools: WEO edition records (revision_records), the forecast errors of
+// those editions against an outturn (forecast_track_record), and the cited
+// definitions they rest on (method_rules). Served only on /lab/mcp and
+// /all/mcp, never on /mcp, whose tool list stays exactly as it was. Both data
+// tools read through readWeoEditions, so they make the same upstream requests.
 //
 // Three rules hold everywhere in this file:
 //  1. Every value carries its own citation naming the edition, the series id
@@ -42,7 +44,7 @@ import { hostStateOf, isTransientUpstreamError } from "./upstream.ts";
 
 /** The one message every coverage refusal uses. */
 export const LAB_NOT_COVERED_MESSAGE =
-  "The lab tools cover single economies. Regional and income aggregates, and codes StatCite cannot verify, are outside their coverage.";
+  "The lab tools cover the single economies in StatCite's country table. Regional and income aggregates, and codes StatCite cannot verify, are not covered.";
 
 function refuseCoverage(): never {
   throw new ToolError(LAB_NOT_COVERED_MESSAGE, { not_covered: true }, "invalid_request");
@@ -297,21 +299,60 @@ function parseYear(input: string, now: Date): string {
   return y;
 }
 
-export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryInput: string, yearInput: string): Promise<RevisionRecordsResult> {
-  // Coverage first, before anything else can reach an upstream.
-  const country = labCountry(countryInput);
+/** A registry indicator with a dated WEO definition, as the lab tools use it. */
+type LabIndicator = NonNullable<ReturnType<typeof getIndicatorDef>> & { dbnomics: [string, string, string] };
+
+/** The indicator for a lab tool, refused unless it has dated WEO editions. */
+function labIndicator(tool: string, indicatorInput: string): LabIndicator {
   const capable = asOfCapableIndicators();
   const def = getIndicatorDef(indicatorInput);
   if (!def || !def.dbnomics || !capable.includes(def.key)) {
     throw new ToolError(
-      `revision_records covers only the indicators with dated WEO editions: ${capable.join(", ")}. Got '${indicatorInput}'.`,
+      `${tool} covers only the indicators with dated WEO editions: ${capable.join(", ")}. Got '${indicatorInput}'.`,
       { indicator: indicatorInput, accepted: capable },
       def ? "invalid_parameter" : "unknown_indicator",
     );
   }
-  const now = ctx.now ? ctx.now() : new Date();
-  const year = parseYear(yearInput, now);
+  return def as LabIndicator;
+}
 
+/** What one edition's upstream read gave: its series, or why it has none.
+ * The series holds every year that edition publishes, so one read serves
+ * every target year. Nothing here depends on the year asked for. */
+interface EditionRead {
+  edition: string;
+  source: LabSourceKey;
+  /** Set when the edition gave no usable series at all. */
+  missing?: { reason: MissingReason; detail: string };
+  observations?: Array<{ period: string; value: number | null }>;
+  /** IMF dated vintages only: the dimension-group attributes. */
+  attrs?: Record<string, string>;
+  /** The no_value_for_year detail, for a year the series does not carry. */
+  noValueDetail: (year: string) => string;
+  /** The edition's citation, built once on first use. */
+  citation: () => LabCitation;
+}
+
+/** Every reachable WEO edition of one indicator and country, read once. */
+interface WeoEditionReads {
+  newest: string;
+  editions: string[];
+  reads: Map<string, EditionRead>;
+}
+
+function once<T>(build: () => T): () => T {
+  let v: T | undefined;
+  return () => (v ??= build());
+}
+
+/**
+ * Read every WEO edition from FIRST_REACHABLE_EDITION to the newest calendar
+ * edition: one DBnomics multi-series request for the DBnomics editions and one
+ * request per IMF dated vintage. Shared by revision_records and
+ * forecast_track_record, so both cost the same upstream requests and describe
+ * a missing edition the same way.
+ */
+async function readWeoEditions(ctx: Ctx, def: LabIndicator, country: Country, now: Date): Promise<WeoEditionReads> {
   const newest = expectedWeoEdition(now);
   const editions = weoEditionsBetween(FIRST_REACHABLE_EDITION, newest);
   const [, datasetTemplate, codeTemplate] = def.dbnomics;
@@ -344,19 +385,27 @@ export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryI
   );
   const [dbn, ...imf] = await Promise.all([dbnCall, ...imfCalls]);
 
-  const byEdition = new Map<string, EditionRecord>();
+  const reads = new Map<string, EditionRead>();
   const seriesName = `${def.label}, ${country.name}`;
   const date = today(ctx);
 
   dbnIds.forEach((id, i) => {
-    const base = { edition: id.edition, source: "dbnomics_dated_edition" as const };
+    const base = {
+      edition: id.edition,
+      source: "dbnomics_dated_edition" as const,
+      noValueDetail: (year: string) => `${id.datasetCode} carries ${id.seriesCode} but publishes no value for ${year}.`,
+    };
+    const never = () => {
+      throw new Error(`no citation for the missing edition ${id.edition}`);
+    };
     if (!dbn.ok) {
-      byEdition.set(id.edition, {
+      reads.set(id.edition, {
         ...base,
-        status: "missing",
-        value: null,
-        missing_reason: isTransientUpstreamError(dbn.error) ? "upstream_unavailable" : "not_retrievable",
-        missing_detail: "The DBnomics request for the dated editions failed.",
+        citation: never,
+        missing: {
+          reason: isTransientUpstreamError(dbn.error) ? "upstream_unavailable" : "not_retrievable",
+          detail: "The DBnomics request for the dated editions failed.",
+        },
       });
       return;
     }
@@ -366,99 +415,138 @@ export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryI
       // is not an absence, so it is not reported as one.
       const older = olderSubjectCodeDetail(codeTemplate, id.edition);
       if (older) {
-        byEdition.set(id.edition, { ...base, status: "missing", value: null, missing_reason: "subject_code_not_mapped", missing_detail: older });
+        reads.set(id.edition, { ...base, citation: never, missing: { reason: "subject_code_not_mapped", detail: older } });
         return;
       }
       const reported = item?.error
         ? `DBnomics reported for ${id.datasetCode}: ${item.error}`
         : `DBnomics holds no series ${id.seriesCode} in ${id.datasetCode}.`;
-      byEdition.set(id.edition, {
+      reads.set(id.edition, {
         ...base,
-        status: "missing",
-        value: null,
-        missing_reason: "not_in_archive",
-        missing_detail: id.edition === newest ? newestEditionDetail(id.edition, item?.error, reported) : reported,
+        citation: never,
+        missing: { reason: "not_in_archive", detail: id.edition === newest ? newestEditionDetail(id.edition, item?.error, reported) : reported },
       });
       return;
     }
-    const v = valueAt(item.series.observations, year);
-    if (v === null) {
-      byEdition.set(id.edition, {
-        ...base,
-        status: "missing",
-        value: null,
-        missing_reason: "no_value_for_year",
-        missing_detail: `${id.datasetCode} carries ${id.seriesCode} but publishes no value for ${year}.`,
-      });
-      return;
-    }
-    byEdition.set(id.edition, {
+    const series = item.series;
+    reads.set(id.edition, {
       ...base,
-      status: "value",
-      value: v,
+      observations: series.observations,
       // This edition's own single-series URL, never the shared request URL,
       // and the edition in words beside DBnomics's dataset name.
-      citation: dbnomicsLabCitation(date, {
-        providerName: item.series.providerName,
-        providerCode: item.series.providerCode,
-        datasetCode: item.series.datasetCode,
-        datasetName: datasetWithEditionInWords(item.series.datasetName, id.edition),
-        seriesCode: item.series.seriesCode,
-        // StatCite's own name for the series, as the IMF vintage citations
-        // use. DBnomics's subject descriptor ran to 90 characters and the
-        // series code beside it already identifies the series exactly.
-        seriesName,
-      }),
-      period_status: heuristicStatus(id.edition, year),
-      period_status_basis: "edition_year_heuristic",
+      citation: once(() =>
+        dbnomicsLabCitation(date, {
+          providerName: series.providerName,
+          providerCode: series.providerCode,
+          datasetCode: series.datasetCode,
+          datasetName: datasetWithEditionInWords(series.datasetName, id.edition),
+          seriesCode: series.seriesCode,
+          // StatCite's own name for the series, as the IMF vintage citations
+          // use. DBnomics's subject descriptor ran to 90 characters and the
+          // series code beside it already identifies the series exactly.
+          seriesName,
+        }),
+      ),
     });
   });
 
   for (const r of imf) {
-    const base = { edition: r.edition, source: "imf_dated_vintage" as const };
+    const base = {
+      edition: r.edition,
+      source: "imf_dated_vintage" as const,
+      noValueDetail: (year: string) => `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} publishes no value for ${year}.`,
+    };
     if (!r.ok) {
-      byEdition.set(r.edition, {
+      reads.set(r.edition, {
         ...base,
-        status: "missing",
-        value: null,
-        missing_reason: isTransientUpstreamError(r.error) ? "upstream_unavailable" : "not_retrievable",
-        missing_detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} returned no usable series for ${key}.`,
+        citation: () => {
+          throw new Error(`no citation for the missing edition ${r.edition}`);
+        },
+        missing: {
+          reason: isTransientUpstreamError(r.error) ? "upstream_unavailable" : "not_retrievable",
+          detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} returned no usable series for ${key}.`,
+        },
       });
       continue;
     }
-    const attrs = r.s.groupAttributes ?? {};
-    const v = valueAt(r.s.observations, year);
+    const s = r.s;
+    reads.set(r.edition, {
+      ...base,
+      observations: s.observations,
+      attrs: s.groupAttributes ?? {},
+      citation: once(() => imfVintageLabCitation(date, { flow: IMF_VINTAGE_FLOWS[r.edition], key, seriesName, apiUrl: s.apiUrl })),
+    });
+  }
+
+  return { newest, editions, reads };
+}
+
+/** One edition's record for one year, exactly as revision_records lists it. */
+function editionRecord(read: EditionRead, year: string): EditionRecord {
+  const base = { edition: read.edition, source: read.source };
+  if (read.missing || !read.observations) {
+    return {
+      ...base,
+      status: "missing",
+      value: null,
+      missing_reason: read.missing?.reason ?? "not_retrievable",
+      missing_detail: read.missing?.detail ?? `${read.edition} gave no series.`,
+    };
+  }
+  const v = valueAt(read.observations, year);
+  if (read.source === "dbnomics_dated_edition") {
     if (v === null) {
-      byEdition.set(r.edition, {
-        ...base,
-        status: "missing",
-        value: null,
-        missing_reason: "no_value_for_year",
-        missing_detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} publishes no value for ${year}.`,
-        ...(attrs.BASE_YEAR ? { base_year: attrs.BASE_YEAR } : {}),
-        ...(attrs.LATEST_ACTUAL_ANNUAL_DATA ? { latest_actual_annual_data: attrs.LATEST_ACTUAL_ANNUAL_DATA } : {}),
-      });
-      continue;
+      return { ...base, status: "missing", value: null, missing_reason: "no_value_for_year", missing_detail: read.noValueDetail(year) };
     }
-    const la = attrs.LATEST_ACTUAL_ANNUAL_DATA;
-    const laYear = la && /^\d{4}$/.test(la) ? Number(la) : undefined;
-    byEdition.set(r.edition, {
+    return {
       ...base,
       status: "value",
       value: v,
-      citation: imfVintageLabCitation(date, { flow: IMF_VINTAGE_FLOWS[r.edition], key, seriesName, apiUrl: r.s.apiUrl }),
-      ...(laYear !== undefined
-        ? { period_status: Number(year) <= laYear ? "actual" : "estimate_or_projection", period_status_basis: "imf_latest_actual_annual_data" }
-        : { period_status: heuristicStatus(r.edition, year), period_status_basis: "edition_year_heuristic" }),
-      ...(attrs.BASE_YEAR ? { base_year: attrs.BASE_YEAR } : {}),
-      ...(la ? { latest_actual_annual_data: la } : {}),
-    });
+      citation: read.citation(),
+      period_status: heuristicStatus(read.edition, year),
+      period_status_basis: "edition_year_heuristic",
+    };
   }
+  const attrs = read.attrs ?? {};
+  if (v === null) {
+    return {
+      ...base,
+      status: "missing",
+      value: null,
+      missing_reason: "no_value_for_year",
+      missing_detail: read.noValueDetail(year),
+      ...(attrs.BASE_YEAR ? { base_year: attrs.BASE_YEAR } : {}),
+      ...(attrs.LATEST_ACTUAL_ANNUAL_DATA ? { latest_actual_annual_data: attrs.LATEST_ACTUAL_ANNUAL_DATA } : {}),
+    };
+  }
+  const la = attrs.LATEST_ACTUAL_ANNUAL_DATA;
+  const laYear = la && /^\d{4}$/.test(la) ? Number(la) : undefined;
+  return {
+    ...base,
+    status: "value",
+    value: v,
+    citation: read.citation(),
+    ...(laYear !== undefined
+      ? { period_status: Number(year) <= laYear ? ("actual" as const) : ("estimate_or_projection" as const), period_status_basis: "imf_latest_actual_annual_data" as const }
+      : { period_status: heuristicStatus(read.edition, year), period_status_basis: "edition_year_heuristic" as const }),
+    ...(attrs.BASE_YEAR ? { base_year: attrs.BASE_YEAR } : {}),
+    ...(la ? { latest_actual_annual_data: la } : {}),
+  };
+}
+
+export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryInput: string, yearInput: string): Promise<RevisionRecordsResult> {
+  // Coverage first, before anything else can reach an upstream.
+  const country = labCountry(countryInput);
+  const def = labIndicator("revision_records", indicatorInput);
+  const now = ctx.now ? ctx.now() : new Date();
+  const year = parseYear(yearInput, now);
+
+  const { newest, editions, reads } = await readWeoEditions(ctx, def, country, now);
 
   // The listing, in edition order, with base-year comparisons between
   // editions that both state one. A comparison is a fact about two published
   // attributes, never a judgement about the values.
-  const records = editions.map((e) => byEdition.get(e)!);
+  const records = editions.map((e) => editionRecord(reads.get(e)!, year));
   let lastBase: { edition: string; base: string } | undefined;
   for (const rec of records) {
     if (!rec.base_year) continue;
@@ -515,6 +603,454 @@ export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryI
       "The current edition is also served live by get_indicator on /mcp. An edition with no dated vintage StatCite can reach is listed as missing here.",
       "Each record's source names its block in sources, which states the licence, terms and attribution format once for every value from that source. Citations carry no export_formats.",
     ],
+  };
+}
+
+// --- Forecast track record ---
+
+/** The four WEO forecasts of a target year y, oldest first: April and October
+ * of y - 1 (next-year forecasts), then April and October of y (current-year
+ * forecasts). */
+export const HORIZONS = [
+  { id: "april_year_before", yearOffset: -1, month: "04", forecast: "next-year forecast", text: "the April edition of the year before the target year" },
+  { id: "october_year_before", yearOffset: -1, month: "10", forecast: "next-year forecast", text: "the October edition of the year before the target year" },
+  { id: "april_same_year", yearOffset: 0, month: "04", forecast: "current-year forecast", text: "the April edition of the target year" },
+  { id: "october_same_year", yearOffset: 0, month: "10", forecast: "current-year forecast", text: "the October edition of the target year" },
+] as const;
+export type HorizonId = (typeof HORIZONS)[number]["id"];
+
+export const OUTTURN_MODES = ["first_autumn", "latest"] as const;
+export type OutturnMode = (typeof OUTTURN_MODES)[number];
+
+/** The first target year any reachable edition forecasts: the April 2008
+ * edition's current-year forecast of 2008. */
+export const FIRST_TARGET_YEAR = Number(FIRST_REACHABLE_EDITION.slice(0, 4));
+
+/** The last target year whose first-autumn outturn edition (October of y + 1)
+ * is on the April and October calendar at `newest`. */
+export function lastTargetYear(newest: string): number {
+  const [y, m] = newest.split("-").map(Number);
+  return m === 10 ? y - 1 : y - 2;
+}
+
+/** One published value, or its absence, as the track record shows it. The
+ * edition names the key of the result's editions map, which holds its
+ * citation, and the source names the result's sources block. */
+export interface TrackValue {
+  /** null only for a "latest" outturn no edition supplies. */
+  edition: string | null;
+  source: LabSourceKey;
+  status: "value" | "missing";
+  value: number | null;
+  missing_reason?: MissingReason;
+  missing_detail?: string;
+  base_year?: string;
+}
+
+export interface TrackForecast extends TrackValue {
+  /** Forecast minus outturn, present when both are values. */
+  error?: number;
+}
+
+export interface TrackOutturn extends TrackValue {
+  period_status?: EditionRecord["period_status"];
+  period_status_basis?: EditionRecord["period_status_basis"];
+  latest_actual_annual_data?: string;
+  /** latest mode: editions newer than any value found that could not be
+   * read. The outturn is then missing, never taken from an older edition. */
+  editions_not_read?: string[];
+  /** latest mode, when no edition gives a value: each candidate edition's
+   * missing reason, newest first. */
+  candidate_reasons?: Array<{ edition: string; missing_reason: MissingReason }>;
+}
+
+/** A candidate edition that could not be read, as distinct from one that
+ * was read and holds no value. */
+function couldNotRead(rec: EditionRecord): boolean {
+  return rec.missing_reason === "upstream_unavailable" || rec.missing_reason === "not_retrievable";
+}
+
+/** The reason an outturn carries when newer editions could not be read:
+ * upstream_unavailable if any failure was transient, so a retry may help,
+ * otherwise not_retrievable. */
+function unreadReason(unread: EditionRecord[]): MissingReason {
+  return unread.some((r) => r.missing_reason === "upstream_unavailable") ? "upstream_unavailable" : "not_retrievable";
+}
+
+export interface TrackYear {
+  year: string;
+  outturn: TrackOutturn;
+  forecasts: Record<HorizonId, TrackForecast>;
+}
+
+export interface HorizonSummary {
+  horizon: HorizonId;
+  /** Years with both a forecast and an outturn. */
+  n: number;
+  /** Mean of forecast minus outturn. Positive means forecasts were too high. */
+  mean_error: number | null;
+  mean_absolute_error: number | null;
+  root_mean_squared_error: number | null;
+  /** Years whose forecast was above the outturn. */
+  over_predicted: number;
+  /** Included years whose outturn edition marks the target year as an
+   * estimate or projection against its LATEST_ACTUAL_ANNUAL_DATA. They stay
+   * in the statistics. DBnomics-read outturns state no such attribute, so
+   * only IMF dated-vintage outturns can be counted here. */
+  outturn_estimate_or_projection: number;
+  years_used: string[];
+  excluded: Array<{ year: string; forecast_missing_reason?: MissingReason; outturn_missing_reason?: MissingReason }>;
+  note?: string;
+}
+
+export interface ForecastTrackRecordResult {
+  indicator: string;
+  label: string;
+  unit: string;
+  error_unit: string;
+  country: { iso3: string; name: string };
+  outturn: OutturnMode;
+  from_year: string | null;
+  to_year: string | null;
+  range: "requested" | "default";
+  horizons: Array<{ id: HorizonId; edition: string; forecast: string }>;
+  sources: Partial<Record<LabSourceKey, LabSource>>;
+  /** One citation per edition that supplies a value shown in years. */
+  editions: Record<string, LabCitation>;
+  years: TrackYear[];
+  summary: HorizonSummary[];
+  notes: string[];
+}
+
+/** Decimal places a number carries in its shortest round-trip form,
+ * exponent forms included ("1.5e-7" carries 8). */
+export function decimalsOf(x: number): number {
+  const m = /^-?\d+(?:\.(\d+))?(?:e([+-]\d+))?$/i.exec(String(x));
+  if (!m) return 0;
+  return Math.max(0, (m[1]?.length ?? 0) - (m[2] ? Number(m[2]) : 0));
+}
+
+/** Past this many decimals the scaled-integer arithmetic below could lose
+ * exactness, so plain floating point is used instead. */
+const MAX_EXACT_DECIMALS = 12;
+
+/** a - b, exact to the decimals the two values carry, up to
+ * MAX_EXACT_DECIMALS. Past that it is plain floating-point subtraction. Plain
+ * subtraction gives 2.3 - 2.45 = -0.15000000000000036, which the data does
+ * not say. No rounding beyond the data's own decimals, and no toFixed. */
+export function exactDifference(a: number, b: number): number {
+  const d = Math.max(decimalsOf(a), decimalsOf(b));
+  if (d > MAX_EXACT_DECIMALS) return a - b;
+  const scale = 10 ** d;
+  return (Math.round(a * scale) - Math.round(b * scale)) / scale;
+}
+
+/** n, bias, mean absolute error and root mean squared error of a set of
+ * errors, carried unrounded. Up to MAX_EXACT_DECIMALS the sums run over
+ * scaled integers. While a sum stays below 2^53 it is exact, and the
+ * rounding is in the final division and square root. A sum of scaled
+ * squares can pass 2^53 (large errors with many decimals), and then it
+ * rounds too. Past MAX_EXACT_DECIMALS plain floating point is used. */
+export function errorStatistics(errors: number[]): { n: number; mean_error: number | null; mean_absolute_error: number | null; root_mean_squared_error: number | null; over_predicted: number } {
+  const n = errors.length;
+  const over = errors.filter((e) => e > 0).length;
+  if (n === 0) return { n, mean_error: null, mean_absolute_error: null, root_mean_squared_error: null, over_predicted: over };
+  const d = Math.max(...errors.map(decimalsOf));
+  if (d > MAX_EXACT_DECIMALS) {
+    const sum = errors.reduce((s, e) => s + e, 0);
+    const abs = errors.reduce((s, e) => s + Math.abs(e), 0);
+    const sq = errors.reduce((s, e) => s + e * e, 0);
+    return { n, mean_error: sum / n, mean_absolute_error: abs / n, root_mean_squared_error: Math.sqrt(sq / n), over_predicted: over };
+  }
+  const scale = 10 ** d;
+  const ints = errors.map((e) => Math.round(e * scale));
+  const sum = ints.reduce((s, k) => s + k, 0);
+  const abs = ints.reduce((s, k) => s + Math.abs(k), 0);
+  const sq = ints.reduce((s, k) => s + k * k, 0);
+  return {
+    n,
+    mean_error: sum / (n * scale),
+    mean_absolute_error: abs / (n * scale),
+    root_mean_squared_error: Math.sqrt(sq / (n * scale * scale)),
+    over_predicted: over,
+  };
+}
+
+/** The sample size under which a horizon's summary carries a note. */
+export const SMALL_SAMPLE = 5;
+
+function parseTargetYear(name: string, input: string, first: number, last: number): number {
+  const y = input.trim();
+  if (!/^\d{4}$/.test(y)) {
+    throw new ToolError(`'${name}' must be a four-digit year, got '${input}'.`, { [name]: input }, "invalid_parameter");
+  }
+  const n = Number(y);
+  if (n < first || n > last) {
+    throw new ToolError(
+      `'${name}' must be from ${first} to ${last}, the target years the reachable WEO editions cover. ${first} is the first year the April ${first} edition forecasts. ${last} is the last year whose first-autumn outturn edition, October ${last + 1}, is on the April and October calendar. Got '${input}'.`,
+      { [name]: input, first_year: first, last_year: last },
+      "invalid_parameter",
+    );
+  }
+  return n;
+}
+
+function trackValue(rec: EditionRecord): TrackValue {
+  return {
+    edition: rec.edition,
+    source: rec.source,
+    status: rec.status,
+    value: rec.value,
+    ...(rec.missing_reason ? { missing_reason: rec.missing_reason } : {}),
+    ...(rec.missing_detail ? { missing_detail: rec.missing_detail } : {}),
+    ...(rec.base_year ? { base_year: rec.base_year } : {}),
+  };
+}
+
+/** An edition outside the reachable calendar, before 2008-04. */
+function unreachableEdition(edition: string): EditionRecord {
+  return {
+    edition,
+    source: "dbnomics_dated_edition",
+    status: "missing",
+    value: null,
+    missing_reason: "not_in_archive",
+    missing_detail: `${edition} is before ${FIRST_REACHABLE_EDITION}, the oldest dated WEO edition StatCite can reach.`,
+  };
+}
+
+export async function forecastTrackRecord(
+  ctx: Ctx,
+  indicatorInput: string,
+  countryInput: string,
+  fromInput: string,
+  toInput: string,
+  outturnInput: string,
+): Promise<ForecastTrackRecordResult> {
+  // Coverage first, then every parameter, all before any upstream call.
+  const country = labCountry(countryInput);
+  const def = labIndicator("forecast_track_record", indicatorInput);
+  const mode = (outturnInput.trim() || "first_autumn") as OutturnMode;
+  if (!OUTTURN_MODES.includes(mode)) {
+    throw new ToolError(
+      `'outturn' must be one of ${OUTTURN_MODES.join(", ")}, got '${outturnInput}'.`,
+      { outturn: outturnInput, accepted: OUTTURN_MODES },
+      "invalid_parameter",
+    );
+  }
+  const now = ctx.now ? ctx.now() : new Date();
+  const newestOnCalendar = expectedWeoEdition(now);
+  const last = lastTargetYear(newestOnCalendar);
+  const fromGiven = fromInput.trim() !== "";
+  const toGiven = toInput.trim() !== "";
+  const from = fromGiven ? parseTargetYear("from_year", fromInput, FIRST_TARGET_YEAR, last) : FIRST_TARGET_YEAR;
+  const to = toGiven ? parseTargetYear("to_year", toInput, FIRST_TARGET_YEAR, last) : last;
+  if (from > to) {
+    throw new ToolError(`'from_year' (${from}) must not be after 'to_year' (${to}).`, { from_year: fromInput, to_year: toInput }, "invalid_parameter");
+  }
+
+  const { newest, editions, reads } = await readWeoEditions(ctx, def, country, now);
+  const recordAt = (edition: string, year: string): EditionRecord => {
+    const read = reads.get(edition);
+    return read ? editionRecord(read, year) : unreachableEdition(edition);
+  };
+
+  type Outturn = Omit<EditionRecord, "edition"> & Pick<TrackOutturn, "edition" | "editions_not_read" | "candidate_reasons">;
+  const outturnFor = (y: number): Outturn => {
+    const year = String(y);
+    const firstAutumn = `${y + 1}-10`;
+    if (mode === "first_autumn") return recordAt(firstAutumn, year);
+    // latest: the newest edition from the first-autumn one onward that
+    // publishes a value for y. Never an edition before October of y + 1, so
+    // the outturn is never an edition's forecast of its own year. An edition
+    // newer than the value found that could not be read may hold a newer
+    // value, so the outturn is then missing, never an older edition's value.
+    const candidates = editions.filter((e) => e >= firstAutumn);
+    const checked: EditionRecord[] = [];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const rec = recordAt(candidates[i], year);
+      if (rec.status === "value") {
+        const unread = checked.filter(couldNotRead);
+        if (unread.length === 0) return rec;
+        return {
+          edition: null,
+          source: unread[0].source,
+          status: "missing",
+          value: null,
+          missing_reason: unreadReason(unread),
+          missing_detail: `${unread.map((r) => r.edition).join(", ")} could not be read, and ${unread.length === 1 ? "it is" : "they are"} newer than ${rec.edition}, the newest edition that gave a value for ${year}. The latest outturn is unknown until ${unread.length === 1 ? "it can" : "they can"} be read, so no older edition stands in.`,
+          editions_not_read: unread.map((r) => r.edition),
+        };
+      }
+      checked.push(rec);
+    }
+    // No candidate gives a value: report each one's own reason, newest first.
+    const unread = checked.filter(couldNotRead);
+    const newestReason = checked[0]?.missing_reason ?? "not_in_archive";
+    return {
+      edition: null,
+      source: checked[0]?.source ?? "dbnomics_dated_edition",
+      status: "missing",
+      value: null,
+      missing_reason: unread.length ? unreadReason(unread) : newestReason,
+      missing_detail: `No edition from ${firstAutumn} to ${newest} gave a value for ${year}. candidate_reasons gives each edition's reason, newest first.`,
+      ...(unread.length ? { editions_not_read: unread.map((r) => r.edition) } : {}),
+      candidate_reasons: checked.map((r) => ({ edition: r.edition, missing_reason: r.missing_reason! })),
+    };
+  };
+
+  const allYears: TrackYear[] = [];
+  for (let y = from; y <= to; y++) {
+    const year = String(y);
+    const o = outturnFor(y);
+    const outturn: TrackOutturn = {
+      ...trackValue({ ...o, edition: o.edition ?? "" }),
+      edition: o.edition,
+      ...(o.status === "value" && o.period_status ? { period_status: o.period_status, period_status_basis: o.period_status_basis } : {}),
+      ...(o.latest_actual_annual_data ? { latest_actual_annual_data: o.latest_actual_annual_data } : {}),
+      ...(o.editions_not_read ? { editions_not_read: o.editions_not_read } : {}),
+      ...(o.candidate_reasons ? { candidate_reasons: o.candidate_reasons } : {}),
+    };
+    const forecasts = {} as Record<HorizonId, TrackForecast>;
+    for (const h of HORIZONS) {
+      const f: TrackForecast = trackValue(recordAt(`${y + h.yearOffset}-${h.month}`, year));
+      if (f.status === "value" && outturn.status === "value") f.error = exactDifference(f.value!, outturn.value!);
+      forecasts[h.id] = f;
+    }
+    allYears.push({ year, outturn, forecasts });
+  }
+
+  // The default range runs from the first to the last year that has the
+  // chosen outturn and at least one forecast. Years between them that lack
+  // either stay listed, with their reasons, and are never skipped.
+  const qualifies = (t: TrackYear) => t.outturn.status === "value" && HORIZONS.some((h) => t.forecasts[h.id].status === "value");
+  let years = allYears;
+  if (!fromGiven || !toGiven) {
+    const firstQ = allYears.findIndex(qualifies);
+    let lastQ = -1;
+    for (let i = allYears.length - 1; i >= 0; i--) if (qualifies(allYears[i])) { lastQ = i; break; }
+    if (firstQ === -1) years = [];
+    else years = allYears.slice(fromGiven ? 0 : firstQ, toGiven ? allYears.length : lastQ + 1);
+  }
+
+  const anyValue = years.some((t) => t.outturn.status === "value" || HORIZONS.some((h) => t.forecasts[h.id].status === "value"));
+  const upstreamDown = allYears.some((t) => t.outturn.missing_reason === "upstream_unavailable" || HORIZONS.some((h) => t.forecasts[h.id].missing_reason === "upstream_unavailable"));
+  if (!anyValue && upstreamDown) {
+    throw new ToolError(
+      `No WEO edition of '${def.key}' for ${country.name} could be read, because an upstream source failed. Retry shortly.`,
+      { indicator: def.key, country: country.iso3 },
+      "upstream_unavailable",
+    );
+  }
+
+  // Summary per horizon over the years with both values.
+  const summary: HorizonSummary[] = HORIZONS.map((h) => {
+    const used: string[] = [];
+    const errors: number[] = [];
+    const excluded: HorizonSummary["excluded"] = [];
+    let outturnEstimate = 0;
+    for (const t of years) {
+      const f = t.forecasts[h.id];
+      if (f.error !== undefined) {
+        used.push(t.year);
+        errors.push(f.error);
+        if (t.outturn.period_status === "estimate_or_projection" && t.outturn.period_status_basis === "imf_latest_actual_annual_data") outturnEstimate++;
+        continue;
+      }
+      excluded.push({
+        year: t.year,
+        ...(f.status === "missing" ? { forecast_missing_reason: f.missing_reason } : {}),
+        ...(t.outturn.status === "missing" ? { outturn_missing_reason: t.outturn.missing_reason } : {}),
+      });
+    }
+    const stats = errorStatistics(errors);
+    return {
+      horizon: h.id,
+      ...stats,
+      outturn_estimate_or_projection: outturnEstimate,
+      years_used: used,
+      excluded,
+      ...(stats.n < SMALL_SAMPLE
+        ? { note: `Only ${stats.n} ${stats.n === 1 ? "year has" : "years have"} both a forecast and an outturn at this horizon. The sample is small.` }
+        : {}),
+    };
+  });
+
+  // Citations: one per edition that supplies a shown value, and every value
+  // names an edition in that map.
+  const editionsUsed: Record<string, LabCitation> = {};
+  const sources: Partial<Record<LabSourceKey, LabSource>> = {};
+  const shown: TrackValue[] = years.flatMap((t) => [t.outturn, ...HORIZONS.map((h) => t.forecasts[h.id])]);
+  for (const v of shown) {
+    sources[v.source] ??= { ...LAB_SOURCES[v.source] };
+    if (v.status !== "value") continue;
+    editionsUsed[v.edition!] ??= reads.get(v.edition!)!.citation();
+  }
+
+  // The last line. A value never travels without a cited edition, no entry
+  // without a licensed source block, no missing entry carries a value, and
+  // the editions map holds nothing that no value uses.
+  const cited = new Set<string>();
+  for (const v of shown) {
+    if (v.status === "value") {
+      if (v.value === null || !v.edition || !editionsUsed[v.edition]) {
+        throw new Error(`forecast_track_record built a value for ${v.edition} without a cited edition`);
+      }
+      cited.add(v.edition);
+    } else if (v.value !== null) {
+      throw new Error(`forecast_track_record filled the missing edition ${v.edition}`);
+    }
+    if (!sources[v.source]?.license) {
+      throw new Error(`forecast_track_record built an entry for ${v.edition} whose source names no licensed source block`);
+    }
+  }
+  for (const e of Object.keys(editionsUsed)) {
+    if (!cited.has(e)) throw new Error(`forecast_track_record cites ${e}, which supplies no value shown`);
+  }
+
+  const errorUnit = def.kind === "percent" ? "percentage points" : def.unit;
+  const range: ForecastTrackRecordResult["range"] = fromGiven && toGiven ? "requested" : "default";
+  const notes = [
+    `For each target year y: the forecasts of y in four WEO editions (April and October of y - 1, April and October of y) and the outturn for y. ${
+      mode === "first_autumn"
+        ? "The outturn is the value for y in the October edition of y + 1."
+        : "The outturn is the value for y in the newest edition StatCite reads, from October of y + 1 onward, that publishes one. If an edition newer than that one could not be read, the outturn is missing as upstream_unavailable or not_retrievable and editions_not_read lists the editions, because an older edition never stands in."
+    } Each value is as its edition published it. Each names its edition, whose citation is in editions, and its source, whose licence is in sources.`,
+    `Each error is forecast minus outturn, in ${errorUnit}${def.kind === "percent" ? ", because the indicator is a percentage" : ""}. A positive error means the forecast was above the outturn. Errors are exact to the decimals the two published values carry, up to ${MAX_EXACT_DECIMALS} decimals. Past ${MAX_EXACT_DECIMALS} decimals plain floating-point arithmetic is used. Summary statistics are not rounded.`,
+    `The summary for each horizon covers the years with both a forecast and an outturn. It gives n, the mean error (positive means forecasts were too high on average), the mean absolute error, the root mean squared error and the number of years over-predicted. Years without both are listed in excluded with the missing reason. A horizon with fewer than ${SMALL_SAMPLE} years carries a note that the sample is small.`,
+    "outturn_estimate_or_projection counts the included years whose outturn edition marks the target year as an estimate or projection against its LATEST_ACTUAL_ANNUAL_DATA. Those years stay in the statistics. Outturns read through DBnomics state no such attribute and are unclassified, so the count can only see outturns from IMF dated vintages.",
+    ...(years.some((t) => t.outturn.editions_not_read)
+      ? [((k, transient) => `${k} ${k === 1 ? "outturn is" : "outturns are"} missing because a newer edition could not be read.${transient ? " Retry shortly." : " The failure was not a transient one, so a retry may not help."}`)(years.filter((t) => t.outturn.editions_not_read).length, years.some((t) => t.outturn.editions_not_read && t.outturn.missing_reason === "upstream_unavailable"))]
+      : []),
+    range === "requested"
+      ? "The years are the range requested. A year without an outturn or a forecast is listed and excluded from the summary."
+      : "A bound not given defaults to the first or last target year that has the chosen outturn and at least one forecast. A year inside the range without both is listed and excluded from the summary.",
+    "An edition StatCite cannot reach, or one that publishes no value for the year, is listed as missing with the reason, never filled from another edition. A pre-2010 fiscal edition that files the figure under an older subject code is missing as subject_code_not_mapped.",
+    "The outturn is itself the value one edition published, which later editions may revise. Where the outturn edition states LATEST_ACTUAL_ANNUAL_DATA, period_status says whether the year is actual data in that edition.",
+    ...(mode === "latest"
+      ? [
+          "The latest edition may state a newer base year than the editions that made the forecasts, so an error can include the effect of rebasing as well as forecast error. Where an edition states BASE_YEAR, the entry carries base_year. method_rules rule base_year_change explains the flag.",
+        ]
+      : []),
+    "The result ranks nothing and runs no significance test. method_rules rule outturn defines the horizons, the outturn modes, the error sign and the summary statistics.",
+  ];
+
+  return {
+    indicator: def.key,
+    label: def.label,
+    unit: def.unit,
+    error_unit: errorUnit,
+    country: { iso3: country.iso3, name: country.name },
+    outturn: mode,
+    from_year: years[0]?.year ?? null,
+    to_year: years.at(-1)?.year ?? null,
+    range,
+    horizons: HORIZONS.map((h) => ({ id: h.id, edition: h.text, forecast: h.forecast })),
+    sources,
+    editions: editionsUsed,
+    years,
+    summary,
+    notes,
   };
 }
 
@@ -602,6 +1138,14 @@ export const METHOD_RULES: readonly MethodRule[] = [
     text:
       "Every April and October edition in the covered range is listed, including those StatCite cannot reach. A missing edition carries a reason (not_in_archive, subject_code_not_mapped, no_value_for_year, not_retrievable or upstream_unavailable) and a null value. subject_code_not_mapped marks an edition before 2010-04 that files, or may file, the figure under an older subject code StatCite does not map. It says nothing about whether the edition holds the figure. A missing edition is never filled from a neighbouring edition or interpolated.",
     citations: [SRC_DBNOMICS_EDITIONS],
+  },
+  {
+    id: "outturn",
+    title: "Horizons, outturns and errors in the forecast track record",
+    basis: "statcite_convention",
+    text:
+      "forecast_track_record compares four WEO forecasts of a target year y with an outturn for y. The four horizons are the April and October editions of y - 1, which forecast the next year, and the April and October editions of y, which forecast the current year. The outturn has two modes. first_autumn, the default, takes the value for y in the October edition of y + 1. latest takes the value for y in the newest edition StatCite reads, from October of y + 1 onward, that publishes one. If an edition newer than that one could not be read, the latest outturn is missing as upstream_unavailable or not_retrievable, with the unread editions listed, and no older edition stands in. When no candidate edition gives a value, each one's own missing reason is listed. The error is the forecast minus the outturn, in the indicator's units. For the six lab indicators these are percentage points. A positive error means the forecast was above the outturn. Each error is exact to the decimals the two published values carry, up to 12 decimals. Past 12 decimals plain floating-point arithmetic is used. For each horizon the summary covers only the years with both a forecast and an outturn. It gives n, the mean error, the mean absolute error, the root mean squared error and the number of years over-predicted, unrounded. Years without both are listed with the missing reason. A summary on fewer than five years carries a note that the sample is small. The outturn is one edition's published value, and later editions may revise it. The summary also counts the included years whose outturn edition marks the target year as an estimate or projection against its LATEST_ACTUAL_ANNUAL_DATA. Those years stay in the statistics. Outturns read through DBnomics state no such attribute and are unclassified, so this count can only see outturns from IMF dated vintages. In latest mode the outturn edition may state a newer base year than the forecast editions, so an error can include the effect of rebasing. These are StatCite's choices. StatCite has not matched them against a published evaluation of WEO forecasts. The citations below support the April and October edition calendar only, not this method.",
+    citations: [SRC_IMF_WEO_DESCRIPTION, SRC_IMF_VINTAGE_LISTING, SRC_DBNOMICS_EDITIONS],
   },
 ];
 

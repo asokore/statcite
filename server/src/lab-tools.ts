@@ -6,7 +6,7 @@ import { ToolError } from "./core/types.ts";
 import type { ToolDef } from "./tools.ts";
 import { MAX_STR_LEN } from "./tools.ts";
 import { asOfCapableIndicators } from "./core/series.ts";
-import { revisionRecords, methodRules, METHOD_RULE_IDS, LAB_SOURCES } from "./core/lab.ts";
+import { revisionRecords, forecastTrackRecord, methodRules, METHOD_RULE_IDS, LAB_SOURCES, HORIZONS, OUTTURN_MODES } from "./core/lab.ts";
 
 type Json = Record<string, unknown>;
 
@@ -99,10 +99,75 @@ export const LAB_TOOLS: ToolDef[] = [
     handler: async (ctx, args) => revisionRecords(ctx, str(args, "indicator"), str(args, "country"), str(args, "year")),
   },
   {
+    name: "forecast_track_record",
+    title: "IMF WEO forecast errors for one figure (lab)",
+    description:
+      `For one indicator and country, compare the IMF World Economic Outlook forecasts of each target year with an outturn. Four horizons per year: the April and October editions of the year before (next-year forecasts) and of the target year (current-year forecasts). outturn 'first_autumn' (default) takes the value in the October edition of the following year. 'latest' takes the newest edition StatCite reads from that one onward with a value, and is missing as upstream_unavailable or not_retrievable if a newer edition could not be read. Each error is forecast minus outturn, in the indicator's units (percentage points for these indicators), so a positive error means the forecast was too high. Per horizon the summary gives n, mean error, mean absolute error, root mean squared error and the count of years over-predicted, with excluded years and their reasons, a count of included outturns an IMF vintage marks as estimate or projection, and a note when n is under 5. Every value names its edition, cited once in editions, and its source, whose licence is in sources. Missing editions are listed with the reason, never filled. No ranking, no significance tests. Indicators: ${asOfCapableIndicators().join(", ")}. The lab tools cover the single economies in StatCite's country table. Regional and income aggregates are not covered by the lab tools. Definitions: method_rules rule outturn.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        indicator: { type: "string", enum: asOfCapableIndicators(), description: "Registry key with dated WEO editions." },
+        country: { type: "string", description: "ISO3/ISO2 code or English name of a single economy." },
+        from_year: { type: "string", description: "Optional: first target year, e.g. '2012'. Defaults to the first year with an outturn and a forecast." },
+        to_year: { type: "string", description: "Optional: last target year, e.g. '2024'. Defaults to the last year with an outturn and a forecast." },
+        outturn: { type: "string", enum: [...OUTTURN_MODES], description: "Optional: 'first_autumn' (default) or 'latest'." },
+      },
+      required: ["indicator", "country"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        indicator: { type: "string" },
+        country: { type: "object", additionalProperties: true },
+        outturn: { type: "string", enum: [...OUTTURN_MODES] },
+        error_unit: { type: "string" },
+        sources: { type: "object", additionalProperties: LAB_SOURCE_SCHEMA },
+        editions: { type: "object", additionalProperties: LAB_CITATION_SCHEMA },
+        years: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              year: { type: "string" },
+              outturn: { type: "object", additionalProperties: true },
+              forecasts: { type: "object", additionalProperties: true },
+            },
+            required: ["year", "outturn", "forecasts"],
+            additionalProperties: true,
+          },
+        },
+        summary: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              horizon: { type: "string", enum: HORIZONS.map((h) => h.id) },
+              n: { type: "integer" },
+              mean_error: { type: ["number", "null"] },
+              mean_absolute_error: { type: ["number", "null"] },
+              root_mean_squared_error: { type: ["number", "null"] },
+              over_predicted: { type: "integer" },
+              outturn_estimate_or_projection: { type: "integer" },
+              excluded: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+            required: ["horizon", "n", "mean_error", "mean_absolute_error", "root_mean_squared_error", "over_predicted", "outturn_estimate_or_projection", "excluded"],
+            additionalProperties: true,
+          },
+        },
+        notes: { type: "array", items: { type: "string" } },
+      },
+      required: ["indicator", "country", "outturn", "error_unit", "sources", "editions", "years", "summary", "notes"],
+      additionalProperties: true,
+    },
+    handler: async (ctx, args) =>
+      forecastTrackRecord(ctx, str(args, "indicator"), str(args, "country"), str(args, "from_year", false), str(args, "to_year", false), str(args, "outturn", false)),
+  },
+  {
     name: "method_rules",
     title: "Definitions behind the edition records (lab)",
     description:
-      "Static, cited text on what a WEO edition is, what first release means in these records, the actual or projection boundary, how a base-year change is flagged, and how missing editions are shown. Each rule says whether it restates an IMF source or is a StatCite convention. Pass 'rule' for one rule, or nothing for all.",
+      "Static, cited text on what a WEO edition is, what first release means in these records, the actual or projection boundary, how a base-year change is flagged, how missing editions are shown, and the horizons, outturns and error sign of the forecast track record. Each rule says whether it restates an IMF source or is a StatCite convention. Pass 'rule' for one rule, or nothing for all.",
     inputSchema: {
       type: "object",
       properties: {
