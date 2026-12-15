@@ -263,6 +263,7 @@ test("outturn_unconfirmed fires on IMF values before the inferred boundary, coun
   // Fiscal Monitor codes and DBnomics IMF vintages have the same inferred boundary.
   assert.ok(codes(base({ series_id: "imf/GGR_G01_GDP_PT" })).includes("outturn_unconfirmed"));
   assert.ok(codes(base({ series_id: "dbnomics/IMF/WEO:2025-04/BRB.NGDP_RPCH.pcent_change" })).includes("outturn_unconfirmed"));
+  assert.ok(codes(base({ series_id: "imf-sdmx/WEO_2026_APR_VINTAGE/BRB.NGDP_RPCH.A" })).includes("outturn_unconfirmed"));
 });
 
 test("CONTROL: outturn_unconfirmed stays silent where StatCite infers no IMF boundary, or every value is marked", () => {

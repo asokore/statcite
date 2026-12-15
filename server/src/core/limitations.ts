@@ -49,11 +49,11 @@ function dataMapperDataset(seriesId: string): "WEO" | "FM" | undefined {
  */
 export const STALE_YEARS = 3;
 
-/** A DataMapper code (WEO or Fiscal Monitor), or a DBnomics IMF vintage whose
+/** A DataMapper code (WEO or Fiscal Monitor), an IMF dated vintage flow, or a DBnomics IMF vintage whose
  * dataset code carries the year the projection marker is anchored on. These
  * are the IMF series where StatCite infers the projection boundary itself. */
 function imfInferredBoundary(seriesId: string): boolean {
-  return dataMapperDataset(seriesId) !== undefined || /^dbnomics\/IMF\/(WEO|FM):\d{4}/i.test(seriesId);
+  return dataMapperDataset(seriesId) !== undefined || /^imf-sdmx\/WEO_/.test(seriesId) || /^dbnomics\/IMF\/(WEO|FM):\d{4}/i.test(seriesId);
 }
 
 export interface LimitationOpts {

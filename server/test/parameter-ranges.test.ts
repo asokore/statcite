@@ -241,9 +241,12 @@ test("numbers stated in the conditions, samples and caveats match the research n
   assert.ok(allText(entry("eccu2013_taxes_impact")).includes("turns positive afterwards and is not significant"));
   assert.ok(allText(entry("eccu2013_investment_model_baseline")).includes("Four-variable panel VAR"));
   const n = allText(entry("narita2014_low_debt"));
-  for (const s of ["65 per cent", "essentially zero after two years", "14 countries", "2003–07", "2000–11", "SVAR"]) assert.ok(n.includes(s), `entry 6 lacks '${s}'`);
+  for (const s of ["65 per cent", "essentially zero after two years", "14 countries", "2003–07", "2000–11", "SVAR", "Cumulative government spending multiplier", "converges to"]) assert.ok(n.includes(s), `entry 6 lacks '${s}'`);
+  assert.equal(entry("narita2014_low_debt").horizon, "long run");
+  for (const id of ["narita2014_tax_impact", "narita2014_tax_long_run"]) assert.ok(allText(entry(id)).includes("All describe a tax cut raising output"), id);
   assert.ok(allText(entry("narita2014_tax_impact")).includes("US elasticity of 2.08"));
-  assert.ok(allText(entry("narita2014_spending_impact")).includes("imports leakage at 0.83 in the long run"));
+  assert.ok(allText(entry("narita2014_spending_impact")).includes("imports leakage at 0.83 in the long run, for the seven countries"));
+  assert.equal(entry("narita2014_tax_long_run").horizon, "long run, after 24 quarters");
   assert.equal(entry("narita2014_spending_peak").horizon, "peak, in the seventh quarter");
   const d = allText(entry("dudine_jalles2017_short_run_range"));
   for (const s of ["107 countries, 1980–2014", "1990s", "FMOLS", "pooled mean group", "error-correction", "not significantly different from one"]) assert.ok(d.includes(s), `entry 7 lacks '${s}'`);

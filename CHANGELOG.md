@@ -7,6 +7,28 @@ dates.
 
 ## Unreleased
 
+Fixed on 15 December 2026. A dated answer read from the IMF's own October 2025
+or April 2026 edition labelled that edition's forecasts as actual figures. The
+edition year onward is now marked as a projection, as it already was for
+editions read through DBnomics. Earlier years in those two editions now read
+`estimate_or_actual` with `status_method` `horizon_heuristic`, where they read
+`actual` and `as_published` before. This affected `as_of` requests on every tool
+that accepts them. Kosovo and West Bank and Gaza now resolve in the World
+Economic Outlook editions that carry them, which file them under their own
+codes. That includes the DBnomics fallback for current figures. The lab tools
+no longer advise a retry for an economy the World Economic Outlook does not
+carry, and `forecast_track_record` says why when it lists no years. In its
+`latest` mode, an IMF edition that answers with no series is passed over for the
+newest edition that has a value, and a note says so. Turks and Caicos
+Islands was listed twice in the country table and is now listed once.
+
+In `published_parameter_ranges`, four notes on the 2014 Caribbean chapter are
+corrected. The low-debt multiplier of 0.77 now says it is the long-run cumulative
+spending multiplier. The two tax multipliers now explain why one is printed
+negative and the other positive. The import leakage figure names the seven
+countries it covers. The note on an earlier paper no longer says the chapter
+cites the working paper version.
+
 Two new MCP endpoints serve the lab tools. `/lab/mcp` serves only the lab
 tools, and `/all/mcp` serves the twelve core tools plus the lab tools. `/mcp`
 keeps its tool list, instructions and server info byte for byte, and a test

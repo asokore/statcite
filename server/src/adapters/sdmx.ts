@@ -38,7 +38,7 @@
 //     silently EMPTY series from a 200 carrying 51 real observations. Periods
 //     are read as `value ?? id` so both generations resolve.
 
-import { fetchJson } from "../core/upstream.ts";
+import { fetchJson, NoSeriesForKeyError } from "../core/upstream.ts";
 import type { Observation } from "../core/types.ts";
 
 export type SdmxProvider = "BIS" | "ECB" | "IMF";
@@ -213,7 +213,7 @@ export async function fetchSdmxSeries(
   // responses — so this distinction has to be made here, where the key is
   // still in scope, not downstream where both look identical.
   if (Object.keys(seriesMap).length === 0) {
-    throw new Error(
+    throw new NoSeriesForKeyError(
       `${provider} returned 200 but no series for ${flow}/${key}. The series key is not valid for this dataflow ` +
         `(usually a wrong dimension order or an unknown code). Treated as a request error, not as an absence of published data.`,
     );

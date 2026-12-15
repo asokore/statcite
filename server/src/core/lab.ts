@@ -31,14 +31,14 @@ import type { Ctx } from "./types.ts";
 import { ToolError, today } from "./types.ts";
 import { resolveCountry, suggestCountries, type Country } from "./countries.ts";
 import { getIndicatorDef } from "./indicators.ts";
-import { asOfCapableIndicators, dbnomicsCodeForEdition, olderSubjectCodeDetail, IMF_VINTAGE_FLOWS, imfVintageLabel } from "./series.ts";
+import { asOfCapableIndicators, dbnomicsCodeForEdition, olderSubjectCodeDetail, IMF_VINTAGE_FLOWS, imfVintageLabel, weoCountryCode } from "./series.ts";
 import { retrievedVia } from "./citations.ts";
 import { stripControls } from "./text.ts";
 import { SOURCES } from "./sources.ts";
 import { expectedWeoEdition } from "./weo-calendar.ts";
 import { fetchDbnomicsMulti, type DbnMultiItem } from "../adapters/dbnomics.ts";
 import { fetchSdmxSeries } from "../adapters/sdmx.ts";
-import { hostStateOf, isTransientUpstreamError } from "./upstream.ts";
+import { hostStateOf, isTransientUpstreamError, NoSeriesForKeyError } from "./upstream.ts";
 
 // --- Coverage ---
 
@@ -362,7 +362,7 @@ async function readWeoEditions(ctx: Ctx, def: LabIndicator, country: Country, no
   const dbnIds = dbnEditions.map((e) => ({
     edition: e,
     datasetCode: datasetTemplate.replace(/:latest$/, `:${e}`),
-    seriesCode: dbnomicsCodeForEdition(codeTemplate, e).replace("{ISO3}", country.iso3),
+    seriesCode: dbnomicsCodeForEdition(codeTemplate, e).replace("{ISO3}", weoCountryCode(country.iso3, "dbnomics")),
   }));
 
   const dbnCall = dbnIds.length
@@ -376,7 +376,7 @@ async function readWeoEditions(ctx: Ctx, def: LabIndicator, country: Country, no
         (e: unknown) => ({ ok: false as const, error: e }),
       )
     : Promise.resolve({ ok: true as const, items: [] as DbnMultiItem[], apiUrl: "" });
-  const key = `${country.iso3}.${imfCode}.A`;
+  const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
   const imfCalls = imfEditions.map((e) =>
     fetchSdmxSeries("IMF", IMF_VINTAGE_FLOWS[e], key, { now, attributes: true }).then(
       (s) => ({ edition: e, ok: true as const, s }),
@@ -462,10 +462,14 @@ async function readWeoEditions(ctx: Ctx, def: LabIndicator, country: Country, no
         citation: () => {
           throw new Error(`no citation for the missing edition ${r.edition}`);
         },
-        missing: {
-          reason: isTransientUpstreamError(r.error) ? "upstream_unavailable" : "not_retrievable",
-          detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} returned no usable series for ${key}.`,
-        },
+        // An answer with no series means the same here as on the DBnomics
+        // leg: that edition's archive holds nothing under the key asked for.
+        missing: r.error instanceof NoSeriesForKeyError
+          ? { reason: "not_in_archive", detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} answered and holds no series ${key}.` }
+          : {
+              reason: isTransientUpstreamError(r.error) ? "upstream_unavailable" : "not_retrievable",
+              detail: `The IMF dated vintage ${IMF_VINTAGE_FLOWS[r.edition]} returned no usable series for ${key}.`,
+            },
       });
       continue;
     }
@@ -580,7 +584,7 @@ export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryI
   const withValue = records.filter((r) => r.status === "value").length;
   if (withValue === 0 && records.some((r) => r.missing_reason === "upstream_unavailable")) {
     throw new ToolError(
-      `No WEO edition of '${def.key}' for ${country.name} could be read, because an upstream source failed. Retry shortly.`,
+      `No WEO edition that answered gave a value of '${def.key}' for ${country.name}, and at least one could not be read because its source failed. Retry shortly.`,
       { indicator: def.key, country: country.iso3, year },
       "upstream_unavailable",
     );
@@ -856,6 +860,8 @@ export async function forecastTrackRecord(
   };
 
   type Outturn = Omit<EditionRecord, "edition"> & Pick<TrackOutturn, "edition" | "editions_not_read" | "candidate_reasons">;
+  /** latest mode: the newer IMF vintages that answered with no series, by year. */
+  const emptyVintages = new Map<string, string[]>();
   const outturnFor = (y: number): Outturn => {
     const year = String(y);
     const firstAutumn = `${y + 1}-10`;
@@ -871,7 +877,13 @@ export async function forecastTrackRecord(
       const rec = recordAt(candidates[i], year);
       if (rec.status === "value") {
         const unread = checked.filter(couldNotRead);
-        if (unread.length === 0) return rec;
+        if (unread.length === 0) {
+          // An IMF vintage that answers with no series does not block an
+          // older edition, but a wrong key looks the same, so it is disclosed.
+          const empty = checked.filter((r) => r.source === "imf_dated_vintage" && r.missing_reason === "not_in_archive");
+          if (empty.length) emptyVintages.set(year, empty.map((r) => r.edition));
+          return rec;
+        }
         return {
           edition: null,
           source: unread[0].source,
@@ -935,9 +947,13 @@ export async function forecastTrackRecord(
 
   const anyValue = years.some((t) => t.outturn.status === "value" || HORIZONS.some((h) => t.forecasts[h.id].status === "value"));
   const upstreamDown = allYears.some((t) => t.outturn.missing_reason === "upstream_unavailable" || HORIZONS.some((h) => t.forecasts[h.id].missing_reason === "upstream_unavailable"));
+  // Whether any edition read holds the series at all, whatever the range kept.
+  const anyObservation = [...reads.values()].some((r) => (r.observations ?? []).some((o) => o.value !== null));
   if (!anyValue && upstreamDown) {
     throw new ToolError(
-      `No WEO edition of '${def.key}' for ${country.name} could be read, because an upstream source failed. Retry shortly.`,
+      anyObservation
+        ? `No year in the range has both an outturn and a forecast of '${def.key}' for ${country.name}. At least one WEO edition could not be read because its source failed, so a retry may fill the gap. Retry shortly.`
+        : `No WEO edition that answered gave a value of '${def.key}' for ${country.name}, and at least one could not be read because its source failed. Retry shortly.`,
       { indicator: def.key, country: country.iso3 },
       "upstream_unavailable",
     );
@@ -1010,6 +1026,16 @@ export async function forecastTrackRecord(
 
   const errorUnit = def.kind === "percent" ? "percentage points" : def.unit;
   const range: ForecastTrackRecordResult["range"] = fromGiven && toGiven ? "requested" : "default";
+  const skipped = [...new Set(years.flatMap((t) => emptyVintages.get(t.year) ?? []))].sort();
+  const noValueNotes = anyObservation
+    ? years.length
+      ? []
+      : ["No year in the range has both the chosen outturn and a forecast, so no years are listed. Give both from_year and to_year to see each year's forecasts and missing reasons."]
+    : [
+        `No WEO edition StatCite reads gave a value of '${def.key}' for ${country.name}${years.length ? "" : ", so no years are listed"}. ${
+          [...reads.values()].some((r) => r.missing?.reason === "not_retrievable" || r.missing?.reason === "upstream_unavailable") ? "At least one edition could not be read." : "The World Economic Outlook may not cover it."
+        } revision_records lists each edition's own reason.`,
+      ];
   const notes = [
     `For each target year y: the forecasts of y in four WEO editions (April and October of y - 1, April and October of y) and the outturn for y. ${
       mode === "first_autumn"
@@ -1021,6 +1047,10 @@ export async function forecastTrackRecord(
     "outturn_estimate_or_projection counts the included years whose outturn edition marks the target year as an estimate or projection against its LATEST_ACTUAL_ANNUAL_DATA. Those years stay in the statistics. Outturns read through DBnomics state no such attribute and are unclassified, so the count can only see outturns from IMF dated vintages.",
     ...(years.some((t) => t.outturn.editions_not_read)
       ? [((k, transient) => `${k} ${k === 1 ? "outturn is" : "outturns are"} missing because a newer edition could not be read.${transient ? " Retry shortly." : " The failure was not a transient one, so a retry may not help."}`)(years.filter((t) => t.outturn.editions_not_read).length, years.some((t) => t.outturn.editions_not_read && t.outturn.missing_reason === "upstream_unavailable"))]
+      : []),
+    ...noValueNotes,
+    ...(skipped.length
+      ? [`The IMF dated vintage${skipped.length === 1 ? "" : "s"} ${skipped.join(" and ")} answered with no series for ${country.name}, so an outturn here can come from an older edition. Each outturn names its edition.`]
       : []),
     range === "requested"
       ? "The years are the range requested. A year without an outturn or a forecast is listed and excluded from the summary."

@@ -45,7 +45,8 @@ export interface VerifyResult {
   /** How observation_status was determined: "horizon_heuristic" for IMF WEO/Fiscal
    * Monitor series (boundary derived from the response's own data — the payload's
    * projection horizon on the DataMapper channel, the dataset-code vintage year on
-   * the DBnomics channel; a heuristic, not IMF per-country metadata),
+   * the DBnomics channel, the edition year on the IMF's dated vintage flows; a
+   * heuristic, not IMF per-country metadata),
    * "as_published" otherwise (World Bank, FRED — or "unknown" status for
    * unclassified explicit series ids). */
   status_method: "horizon_heuristic" | "as_published";
@@ -269,7 +270,7 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
   // marked, from being misclassified as heuristic series. Pre-boundary IMF
   // observations carry no per-obs note, so this keys off the series identity,
   // never the note.
-  const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
+  const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^imf-sdmx\/WEO_/.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
   const statusMethod: VerifyResult["status_method"] = imfHeuristicSeries ? "horizon_heuristic" : "as_published";
 
   if (!matched) {

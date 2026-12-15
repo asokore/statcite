@@ -328,7 +328,6 @@ const ROWS: Row[] = [
   ["TUN", "TN", "Tunisia"],
   ["TUR", "TR", "Turkiye", "turkey", "türkiye"],
   ["TKM", "TM", "Turkmenistan"],
-  ["TCA", "TC", "Turks and Caicos Islands", "turks and caicos"],
   ["TUV", "TV", "Tuvalu"],
   ["UGA", "UG", "Uganda"],
   ["UKR", "UA", "Ukraine"],

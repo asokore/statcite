@@ -938,8 +938,8 @@
     "method": "Panel structural VAR (SVAR) on quarterly data.",
     "conditions": [],
     "caveats": [
-      "The chapter puts imports leakage at 0.83 in the long run.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",
@@ -985,8 +985,8 @@
     "method": "Panel structural VAR (SVAR) on quarterly data.",
     "conditions": [],
     "caveats": [
-      "The chapter puts imports leakage at 0.83 in the long run.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",
@@ -1032,8 +1032,8 @@
     "method": "Panel structural VAR (SVAR) on quarterly data.",
     "conditions": [],
     "caveats": [
-      "The chapter puts imports leakage at 0.83 in the long run.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",
@@ -1080,7 +1080,8 @@
     "conditions": [],
     "caveats": [
       "The chapter treats the tax multiplier as an upper bound, because it uses the US elasticity of 2.08.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "The chapter prints the impact figure as −0.51 in its results and as 0.51 in its conclusion, beside 0.62 for the long run. All describe a tax cut raising output, so the sign change is one of presentation.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",
@@ -1116,7 +1117,7 @@
     "point": 0.62,
     "approximate": false,
     "significant": false,
-    "horizon": "long run",
+    "horizon": "long run, after 24 quarters",
     "horizon_basis": "stated",
     "scope": [
       "caribbean"
@@ -1127,7 +1128,8 @@
     "conditions": [],
     "caveats": [
       "The chapter treats the tax multiplier as an upper bound, because it uses the US elasticity of 2.08.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "The chapter prints the impact figure as −0.51 in its results and as 0.51 in its conclusion, beside 0.62 for the long run. All describe a tax cut raising output, so the sign change is one of presentation.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",
@@ -1155,7 +1157,7 @@
   {
     "id": "narita2014_low_debt",
     "family": "fiscal_multiplier",
-    "parameter": "Fiscal multiplier where average central government debt is below 65 per cent",
+    "parameter": "Cumulative government spending multiplier where average central government debt is below 65 per cent",
     "unit": "multiplier, as the source defines it",
     "value_text": "0.77",
     "low": null,
@@ -1163,8 +1165,8 @@
     "point": 0.77,
     "approximate": false,
     "significant": true,
-    "horizon": null,
-    "horizon_basis": "not_recorded",
+    "horizon": "long run",
+    "horizon_basis": "stated",
     "scope": [
       "caribbean"
     ],
@@ -1176,8 +1178,8 @@
     ],
     "caveats": [
       "Above that threshold the multiplier is essentially zero after two years.",
-      "StatCite's reading notes record neither the horizon of the 0.77 figure nor the fiscal instrument it refers to.",
-      "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary."
+      "0.77 is the value the cumulative spending multiplier converges to. The chapter's text gives no quarter for it.",
+      "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary."
     ],
     "source": {
       "publisher": "International Monetary Fund",

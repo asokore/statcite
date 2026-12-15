@@ -426,9 +426,20 @@ export function memoFetchJson(
   return p;
 }
 
+/** The source answered and holds no series under the key asked for. Asking again
+ * returns the same answer, so it is never transient. It is not proof that the
+ * source publishes nothing either, because a wrong key looks the same. */
+export class NoSeriesForKeyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoSeriesForKeyError";
+  }
+}
+
 /** True for failure classes that are plausibly transient (worth flagging as such
  * in a fallback disclosure) rather than a definitive "this data doesn't exist". */
 export function isTransientUpstreamError(e: unknown): boolean {
+  if (e instanceof NoSeriesForKeyError) return false; // the source answered, a retry cannot help
   if (e instanceof ToolError) return false; // adapter-level "no data for this query" — definitive
   if (e instanceof UpstreamError) {
     if (e.status === 429 || (e.status && e.status >= 500)) return true;

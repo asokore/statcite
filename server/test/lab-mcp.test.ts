@@ -16,7 +16,7 @@
 //   - /lab/mcp serves no core resources.
 // Self-contained fetch stub, in the style of imf-vintage.test.ts.
 
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,10 @@ import { IMF_LICENSE, dbnomicsCitation } from "../src/core/citations.ts";
 import { dbnomicsSeriesApiUrl } from "../src/adapters/dbnomics.ts";
 import { expectedWeoEdition } from "../src/core/weo-calendar.ts";
 import { resolveCountry } from "../src/core/countries.ts";
+
+// The clock is fixed. Several tests name the newest editions, 2025-10 and
+// 2026-04, and began failing on their own when the next edition came due.
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-15T12:00:00Z") });
 
 const env: Env = {
   ASSETS: { fetch: async () => new Response("site") },
@@ -52,6 +56,8 @@ let calls: string[] = [];
  * with this value for (edition, year), or "NA" where it gives null. Off by
  * default, so every other test sees the stub exactly as before. */
 let trackFixture: ((edition: string, year: number) => number | null) | null = null;
+/** When set, every IMF vintage answers 200 with no series. */
+let imfNoSeries = false;
 /** When set, every IMF vintage request answers with this HTTP status. */
 let imfFailStatus: number | null = null;
 /** When set, the October 2025 vintage states this LATEST_ACTUAL_ANNUAL_DATA. */
@@ -170,6 +176,11 @@ function installStub(): void {
     if (url.includes("api.imf.org")) {
       if (imfFailStatus !== null) return new Response(JSON.stringify({ error: "stubbed failure" }), { status: imfFailStatus });
       const flow = Object.values(IMF_VINTAGE_FLOWS).find((f) => url.includes(f)) ?? "";
+      if (imfNoSeries) {
+        const body = JSON.parse(imfVintageBody(flow));
+        delete body.data.dataSets[0].series;
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      }
       return new Response(imfVintageBody(flow), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response(JSON.stringify({ error: "unstubbed " + url }), { status: 599 });
@@ -889,6 +900,104 @@ test(`${FTR}: a latest outturn is missing, never an older edition's, when a newe
     for (const h of HORIZON_IDS) assert.equal(payload.years[0].forecasts[h].error, undefined);
     assert.equal(payload.editions["2025-04"], undefined, "2025-04 must not be cited as an outturn");
     assert.ok(payload.notes.some((n: string) => /1 outturn is missing because a newer edition could not be read/.test(n)), JSON.stringify(payload.notes));
+  } finally {
+    imfFailStatus = null;
+    dbnAbsent = new Set(["2011-10"]);
+  }
+});
+
+test("the lab asks each channel for Kosovo and West Bank and Gaza under the WEO's own codes", async () => {
+  for (const [country, imf, dbn] of [["XKX", "KOS", "UVK"], ["PSE", "WBG", "WBG"], ["USA", "USA", "USA"]]) {
+    installStub();
+    await tool("/lab/mcp", "revision_records", { indicator: "gdp_growth", country, year: "2023" });
+    const imfCalls = calls.filter((u) => u.includes("api.imf.org"));
+    const dbnCalls = calls.filter((u) => u.includes("api.db.nomics.world")).map((u) => decodeURIComponent(u));
+    assert.equal(imfCalls.length, Object.keys(IMF_VINTAGE_FLOWS).length);
+    assert.ok(imfCalls.every((u) => u.includes(`/${imf}.NGDP_RPCH.A`)), `IMF code for ${country}: ${imfCalls[0]}`);
+    assert.ok(dbnCalls.length > 0 && dbnCalls.every((u) => u.includes(`/${dbn}.NGDP_RPCH.`)), `DBnomics code for ${country}: ${dbnCalls[0]?.slice(0, 200)}`);
+    if (dbn !== country) assert.ok(dbnCalls.every((u) => !u.includes(`/${country}.`)), `${country} still sent to DBnomics`);
+  }
+});
+
+test("an economy no WEO edition carries gets its reasons, never advice to retry", async () => {
+  installStub();
+  const saved = dbnAbsent;
+  dbnAbsent = new Set(weoEditionsBetween("2008-04", expectedWeoEdition(new Date())));
+  imfNoSeries = true;
+  try {
+    for (const [name, args] of [
+      ["revision_records", { indicator: "gdp_growth", country: "MSR", year: "2023" }],
+      [FTR, { indicator: "gdp_growth", country: "MSR" }],
+      [FTR, { indicator: "gdp_growth", country: "MSR", outturn: "latest" }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const { payload } = await tool("/lab/mcp", name, args);
+      const text = JSON.stringify(payload);
+      assert.doesNotMatch(text, /Retry shortly/, `${name}: ${text.slice(0, 300)}`);
+      // The method note names every reason, so only the fields are checked.
+      assert.doesNotMatch(text, /"(missing_reason|code)":"upstream_unavailable"/, `${name}: ${text.slice(0, 300)}`);
+      assert.doesNotMatch(text, /"status":"value"/, name);
+      // Every edition answered, so none may be called unread.
+      assert.doesNotMatch(text, /"missing_reason":"not_retrievable"|editions_not_read":|no_published_data/, name);
+      if (name === FTR) {
+        assert.ok(payload.notes.some((n: string) => /^No WEO edition StatCite reads gave a value of 'gdp_growth' for Montserrat, so no years are listed/.test(n)), text.slice(0, 300));
+      } else {
+        const imf = payload.records.filter((r: any) => r.source === "imf_dated_vintage");
+        assert.equal(imf.length, 2);
+        assert.ok(imf.every((r: any) => r.missing_reason === "not_in_archive" && /answered and holds no series MSR\.NGDP_RPCH\.A/.test(r.missing_detail)), JSON.stringify(imf));
+      }
+    }
+  } finally {
+    imfNoSeries = false;
+    dbnAbsent = saved;
+  }
+});
+
+test("latest mode: an IMF vintage that answers with no series is passed over, and the result says so", async () => {
+  installStub();
+  imfNoSeries = true;
+  dbnAbsent = new Set(["2011-10", "2026-10"]);
+  try {
+    const { payload } = await tool("/lab/mcp", FTR, { indicator: "gdp_growth", country: "USA", from_year: "2023", to_year: "2023", outturn: "latest" });
+    const o = payload.years[0].outturn;
+    assert.equal(o.status, "value", JSON.stringify(o));
+    assert.equal(o.edition, "2025-04");
+    assert.equal(o.value, editionValue("2025-04"));
+    const text = JSON.stringify(payload.notes);
+    assert.match(text, /The IMF dated vintages 2025-10 and 2026-04 answered with no series for United States, so an outturn here can come from an older edition/);
+    assert.doesNotMatch(text, /Retry shortly|newer edition could not be read\./);
+  } finally {
+    imfNoSeries = false;
+    dbnAbsent = new Set(["2011-10"]);
+  }
+});
+
+test("no listed years is never reported as no value when editions do hold the series", async () => {
+  installStub();
+  // 2026-10 is absent, so 2025 has forecasts and no first-autumn outturn.
+  dbnAbsent = new Set(["2011-10", "2026-10"]);
+  trackFixture = (edition, year) => editionValue(edition) + year / 1000;
+  try {
+    const { payload, isError } = await tool("/lab/mcp", FTR, { indicator: "gdp_growth", country: "USA", from_year: "2025" });
+    assert.equal(isError, false, JSON.stringify(payload));
+    assert.deepEqual(payload.years, []);
+    const text = JSON.stringify(payload.notes);
+    assert.match(text, /No year in the range has both the chosen outturn and a forecast, so no years are listed/);
+    assert.doesNotMatch(text, /gave a value of|may not cover it/);
+  } finally {
+    trackFixture = null;
+    dbnAbsent = new Set(["2011-10"]);
+  }
+});
+
+test("when some editions were read and the IMF is down, the error does not say none could be read", async () => {
+  installStub();
+  dbnAbsent = new Set(["2011-10", "2026-10"]);
+  imfFailStatus = 503;
+  try {
+    const { payload, isError } = await tool("/lab/mcp", FTR, { indicator: "gdp_growth", country: "USA", outturn: "latest" });
+    assert.equal(isError, true, JSON.stringify(payload).slice(0, 300));
+    assert.match(payload.error, /^No year in the range has both an outturn and a forecast of 'gdp_growth' for United States\. At least one WEO edition could not be read/);
+    assert.doesNotMatch(payload.error, /No WEO edition|because an upstream source failed/);
   } finally {
     imfFailStatus = null;
     dbnAbsent = new Set(["2011-10"]);

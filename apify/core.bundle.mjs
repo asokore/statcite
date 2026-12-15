@@ -278,7 +278,6 @@ var ROWS = [
   ["TUN", "TN", "Tunisia"],
   ["TUR", "TR", "Turkiye", "turkey", "t\xFCrkiye"],
   ["TKM", "TM", "Turkmenistan"],
-  ["TCA", "TC", "Turks and Caicos Islands", "turks and caicos"],
   ["TUV", "TV", "Tuvalu"],
   ["UGA", "UG", "Uganda"],
   ["UKR", "UA", "Ukraine"],
@@ -1240,7 +1239,14 @@ function memoFetchJson(memo2, url, opts) {
   }
   return p;
 }
+var NoSeriesForKeyError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "NoSeriesForKeyError";
+  }
+};
 function isTransientUpstreamError(e) {
+  if (e instanceof NoSeriesForKeyError) return false;
   if (e instanceof ToolError) return false;
   if (e instanceof UpstreamError) {
     if (e.status === 429 || e.status && e.status >= 500) return true;
@@ -1978,7 +1984,7 @@ async function fetchSdmxSeries(provider, flow, key, opts = {}) {
   const periods = structure?.dimensions?.observation?.[0]?.values ?? [];
   const seriesMap = root.dataSets?.[0]?.series ?? {};
   if (Object.keys(seriesMap).length === 0) {
-    throw new Error(
+    throw new NoSeriesForKeyError(
       `${provider} returned 200 but no series for ${flow}/${key}. The series key is not valid for this dataflow (usually a wrong dimension order or an unknown code). Treated as a request error, not as an absence of published data.`
     );
   }
@@ -2765,7 +2771,7 @@ function dataMapperDataset(seriesId) {
 }
 var STALE_YEARS = 3;
 function imfInferredBoundary(seriesId) {
-  return dataMapperDataset(seriesId) !== void 0 || /^dbnomics\/IMF\/(WEO|FM):\d{4}/i.test(seriesId);
+  return dataMapperDataset(seriesId) !== void 0 || /^imf-sdmx\/WEO_/.test(seriesId) || /^dbnomics\/IMF\/(WEO|FM):\d{4}/i.test(seriesId);
 }
 function deriveLimitations(r, opts = {}) {
   const out = [];
@@ -2994,7 +3000,7 @@ async function indicatorFromWb(ctx, def, country, opts) {
 }
 async function indicatorFromDbnomics(ctx, def, country, opts) {
   const [provider, dataset, template] = def.dbnomics;
-  const code = template.replace("{ISO3}", country.iso3);
+  const code = template.replace("{ISO3}", provider === "IMF" && dataset.startsWith("WEO:") ? weoCountryCode(country.iso3, "dbnomics") : country.iso3);
   const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx) });
   const citation = dbnomicsCitation(ctx, {
     providerName: s.providerName,
@@ -3397,10 +3403,14 @@ async function getIndicatorAtEdition(ctx, def, country, edition, opts = {}) {
   const dataset = datasetTemplate.replace(/:latest$/, `:${edition}`);
   const codeTemplate = dbnomicsCodeForEdition(rawCodeTemplate, edition);
   const imfVintage = IMF_VINTAGE_FLOWS[edition];
+  let imfAnswer = "";
   if (imfVintage) {
     try {
       return await indicatorFromImfVintage(ctx, def, country, edition, imfVintage, codeTemplate, opts);
-    } catch {
+    } catch (e) {
+      if (e instanceof NoSeriesForKeyError) {
+        imfAnswer = `The IMF's own ${edition} dataflow answered and holds no series for ${country.name} on this indicator, so that edition may not cover it. `;
+      }
     }
   }
   const pinnedDef = { ...def, dbnomics: [provider, dataset, codeTemplate] };
@@ -3409,11 +3419,18 @@ async function getIndicatorAtEdition(ctx, def, country, edition, opts = {}) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new ToolError(
-      `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}: ${msg} DBnomics's dated WEO editions have been confirmed to exist back to 2008-04 (2011-10 is not loadable there). A date far outside that range, or a future date past the current edition, may not have a matching edition ingested.`,
+      `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}. ${imfAnswer}DBnomics: ${/[.!?]$/.test(msg) ? msg : `${msg}.`} DBnomics's dated WEO editions have been confirmed to exist back to 2008-04 (2011-10 is not loadable there). A date far outside that range, or a future date past the current edition, may not have a matching edition ingested.`,
       { indicator: def.key, country: country.iso3, edition },
       isTransientUpstreamError(e) ? "upstream_unavailable" : void 0
     );
   }
+}
+var WEO_COUNTRY_CODES = {
+  PSE: { imf_vintage: "WBG", dbnomics: "WBG" },
+  XKX: { imf_vintage: "KOS", dbnomics: "UVK" }
+};
+function weoCountryCode(iso3, channel) {
+  return WEO_COUNTRY_CODES[iso3]?.[channel] ?? iso3;
 }
 var IMF_VINTAGE_FLOWS = {
   "2025-10": "IMF.RES/WEO_2025_OCT_VINTAGE/1.0.0",
@@ -3452,12 +3469,14 @@ function imfVintageCitation(ctx, opts) {
 async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTemplate, opts) {
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
-  const key = `${country.iso3}.${imfCode}.A`;
+  const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
   const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0 });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
   const { flowId } = imfVintageLabel(flow);
+  const projNote = weoProjectionNote(`WEO:${edition}`, s.observations);
+  markWeoProjections(`WEO:${edition}`, s.observations);
   return finishSeries(
     {
       series_id: `imf-sdmx/${flowId}/${key}`,
@@ -3467,7 +3486,8 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
       observations: s.observations,
       citation: imfVintageCitation(ctx, { flow, key, seriesName: `${def.label}, ${country.name}`, apiUrl: s.apiUrl }),
       notes: [
-        `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`
+        `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
+        ...projNote ? [projNote] : []
       ]
     },
     opts
@@ -4870,7 +4890,7 @@ async function verifyStat(ctx, p) {
     asOfResolved ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.` : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim."
   );
   const percentKind = isRegistry ? isPercentKind(p.indicator) : /%|percent|pcent/i.test([result.unit, result.series_id, result.name].filter(Boolean).join(" "));
-  const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
+  const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^imf-sdmx\/WEO_/.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
   const statusMethod = imfHeuristicSeries ? "horizon_heuristic" : "as_published";
   if (!matched) {
     const near = obs.filter((o) => Math.abs(parseInt(o.period.slice(0, 4), 10) - year) <= 2 && o.value != null).slice(-6);

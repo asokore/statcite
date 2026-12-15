@@ -242,8 +242,9 @@ const NARITA_SAMPLE =
   "14 countries, quarterly data. The samples are short and uneven. Barbados covers 2003–07, and most countries about 2000–11.";
 const NARITA_METHOD = "Panel structural VAR (SVAR) on quarterly data.";
 const NARITA_SUMMARY_CAVEAT =
-  "The chapter also summarises IMF WP/13/117. That summary does not match the paper's own figures, so StatCite serves the paper's figures in the eccu2013 entries and does not use the summary.";
+  "The chapter also summarises Gonzalez-Garcia, Lemus and Mrkaic (2013). That summary does not match the figures in their IMF WP/13/117, so StatCite serves the working paper's figures in the eccu2013 entries and does not use the summary.";
 const NARITA_TAX_CAVEAT = "The chapter treats the tax multiplier as an upper bound, because it uses the US elasticity of 2.08.";
+const NARITA_TAX_SIGN = "The chapter prints the impact figure as −0.51 in its results and as 0.51 in its conclusion, beside 0.62 for the long run. All describe a tax cut raising output, so the sign change is one of presentation.";
 
 const DJ_SAMPLE = "107 countries, 1980–2014. Data for emerging and low-income countries start in the 1990s.";
 const DJ_METHOD = "Long run: FMOLS and pooled mean group. Short run: OLS on an error-correction model.";
@@ -706,7 +707,7 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     sample: NARITA_SAMPLE,
     method: NARITA_METHOD,
     conditions: [],
-    caveats: ["The chapter puts imports leakage at 0.83 in the long run.", NARITA_SUMMARY_CAVEAT],
+    caveats: ["The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.", NARITA_SUMMARY_CAVEAT],
     source: NARITA_2014,
   },
   {
@@ -727,7 +728,7 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     sample: NARITA_SAMPLE,
     method: NARITA_METHOD,
     conditions: [],
-    caveats: ["The chapter puts imports leakage at 0.83 in the long run.", NARITA_SUMMARY_CAVEAT],
+    caveats: ["The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.", NARITA_SUMMARY_CAVEAT],
     source: NARITA_2014,
   },
   {
@@ -748,7 +749,7 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     sample: NARITA_SAMPLE,
     method: NARITA_METHOD,
     conditions: [],
-    caveats: ["The chapter puts imports leakage at 0.83 in the long run.", NARITA_SUMMARY_CAVEAT],
+    caveats: ["The chapter puts imports leakage at 0.83 in the long run, for the seven countries with quarterly import data.", NARITA_SUMMARY_CAVEAT],
     source: NARITA_2014,
   },
   {
@@ -769,7 +770,7 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     sample: NARITA_SAMPLE,
     method: NARITA_METHOD,
     conditions: [],
-    caveats: [NARITA_TAX_CAVEAT, NARITA_SUMMARY_CAVEAT],
+    caveats: [NARITA_TAX_CAVEAT, NARITA_TAX_SIGN, NARITA_SUMMARY_CAVEAT],
     source: NARITA_2014,
   },
   {
@@ -783,20 +784,20 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     point: 0.62,
     approximate: false,
     significant: false,
-    horizon: "long run",
+    horizon: "long run, after 24 quarters",
     horizon_basis: "stated",
     scope: ["caribbean"],
     scope_text: "the chapter's 14 Caribbean countries",
     sample: NARITA_SAMPLE,
     method: NARITA_METHOD,
     conditions: [],
-    caveats: [NARITA_TAX_CAVEAT, NARITA_SUMMARY_CAVEAT],
+    caveats: [NARITA_TAX_CAVEAT, NARITA_TAX_SIGN, NARITA_SUMMARY_CAVEAT],
     source: NARITA_2014,
   },
   {
     id: "narita2014_low_debt",
     family: "fiscal_multiplier",
-    parameter: "Fiscal multiplier where average central government debt is below 65 per cent",
+    parameter: "Cumulative government spending multiplier where average central government debt is below 65 per cent",
     unit: "multiplier, as the source defines it",
     value_text: "0.77",
     low: null,
@@ -804,8 +805,8 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     point: 0.77,
     approximate: false,
     significant: true,
-    horizon: null,
-    horizon_basis: "not_recorded",
+    horizon: "long run",
+    horizon_basis: "stated",
     scope: ["caribbean"],
     scope_text: "Caribbean countries whose average central government debt over their own sample is below 65 per cent",
     sample: NARITA_SAMPLE,
@@ -813,7 +814,7 @@ export const PUBLISHED_PARAMETERS: readonly PublishedParameter[] = [
     conditions: ["Average central government debt over the country's own sample is below 65 per cent."],
     caveats: [
       "Above that threshold the multiplier is essentially zero after two years.",
-      "StatCite's reading notes record neither the horizon of the 0.77 figure nor the fiscal instrument it refers to.",
+      "0.77 is the value the cumulative spending multiplier converges to. The chapter's text gives no quarter for it.",
       NARITA_SUMMARY_CAVEAT,
     ],
     source: NARITA_2014,

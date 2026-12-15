@@ -256,6 +256,61 @@ test("GUARD: 200-with-no-series is a malformed key, never an absence of publishe
   );
 });
 
+// Each edition's own year is the first projection year, on both dated flows.
+for (const [asOf, edition] of [["2026-01-15", "2025-10"], ["2026-05-15", "2026-04"]] as const) {
+  const boundary = Number(edition.slice(0, 4));
+  const at = (y: number) => String(y);
+  const body = () => imfVintageBody([at(boundary - 1), at(boundary), at(boundary + 1)], ["2.1", "2.2", "2.3"]);
+
+  test(`WEO ${edition} from the IMF: the edition year onward is a projection, never an actual`, async () => {
+    for (const [year, value, projection] of [[boundary - 1, 2.1, false], [boundary, 2.2, true], [boundary + 1, 2.3, true]] as const) {
+      installStub({ imf: body() });
+      const { payload, isError } = await mcpTool("verify_stat", {
+        indicator: "gdp_growth", country: "USA", period: at(year), claimed_value: value, as_of: asOf,
+      });
+      assert.equal(isError, false, JSON.stringify(payload));
+      assert.ok(payload.series.id.startsWith("imf-sdmx/"), `${year} was not served by the IMF flow: ${payload.series.id}`);
+      assert.equal(payload.official_value, value);
+      assert.equal(payload.is_projection, projection, `is_projection for ${year}`);
+      assert.equal(payload.observation_status, projection ? "projection" : "estimate_or_actual", `status for ${year}`);
+      assert.equal(payload.status_method, "horizon_heuristic");
+      assert.match(JSON.stringify(payload), new RegExp(`Values for ${boundary} onward are IMF WEO estimates/projections`));
+    }
+  });
+
+  test(`WEO ${edition} from the IMF: verify_claims labels the projection too`, async () => {
+    installStub({ imf: body() });
+    const { payload, isError } = await mcpTool("verify_claims", {
+      claims: [{ indicator: "gdp_growth", country: "USA", period: at(boundary + 1), claimed_value: 2.3, as_of: asOf }],
+    });
+    assert.equal(isError, false, JSON.stringify(payload));
+    assert.match(JSON.stringify(payload), /"is_projection":true/);
+    assert.doesNotMatch(JSON.stringify(payload), /"observation_status":"actual"/);
+  });
+}
+
+test("when neither source holds the economy, the error says the IMF answered, and claims no absence", async () => {
+  installStub({ imf: imfEmptyBody(), dbnomicsStatus: 404 });
+  const { payload, isError } = await mcpTool("verify_stat", { indicator: "gdp_growth", country: "MSR", period: "2023", claimed_value: 1, as_of: AS_OF_2025_10 });
+  assert.equal(isError, true);
+  assert.match(payload.error, /The IMF's own 2025-10 dataflow answered and holds no series for Montserrat/);
+  assert.doesNotMatch(JSON.stringify(payload), /no_published_data/);
+  // An outage at the IMF is not an answer, so the sentence must not appear.
+  installStub({ imfStatus: 503, dbnomicsStatus: 404 });
+  const down = await mcpTool("verify_stat", { indicator: "gdp_growth", country: "MSR", period: "2023", claimed_value: 1, as_of: AS_OF_2025_10 });
+  assert.equal(down.isError, true);
+  assert.doesNotMatch(down.payload.error, /answered and holds no series/);
+});
+
+test("Kosovo and West Bank and Gaza are asked for under the WEO's own codes on each channel", async () => {
+  for (const [country, imf, dbn] of [["XKX", "KOS", "UVK"], ["PSE", "WBG", "WBG"], ["BRB", "BRB", "BRB"]]) {
+    installStub({ imf: imfEmptyBody() });
+    await mcpTool("verify_stat", { indicator: "gdp_growth", country, period: "2023", claimed_value: 2.89, as_of: AS_OF_2025_10 });
+    assert.ok(calls.some((u) => u.includes("api.imf.org") && u.includes(`/${imf}.NGDP_RPCH.A`)), `IMF code for ${country}: ${JSON.stringify(calls)}`);
+    assert.ok(calls.some((u) => u.includes("api.db.nomics.world") && u.includes(`${dbn}.NGDP_RPCH.pcent_change`)), `DBnomics code for ${country}: ${JSON.stringify(calls)}`);
+  }
+});
+
 test("an IMF outage falls back to the DBnomics archive rather than failing the request", async () => {
   installStub({ imfStatus: 503 });
   const { payload, isError } = await mcpTool("verify_stat", {

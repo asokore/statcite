@@ -13,7 +13,7 @@ import { fetchDataMapperSeries, fetchDataMapperMetadata, computeBoundaryYear, pa
 import { worldBankCitation, dbnomicsCitation, fredCitation, imfDataMapperCitation, sdmxCitation, caribstatCitation } from "./citations.ts";
 import { fetchSdmxSeries, BIS_POLICY_RATE_AREAS } from "../adapters/sdmx.ts";
 import { fetchBankReviews, fetchCaribstatSeries, inferFrequency, reviewNotice, searchCaribstat, searchUnctadGap, CARIBSTAT_ENABLED } from "../adapters/caribstat.ts";
-import { isTransientUpstreamError, UpstreamError, hostStateOf } from "./upstream.ts";
+import { isTransientUpstreamError, NoSeriesForKeyError, UpstreamError, hostStateOf } from "./upstream.ts";
 import { eccbRelated } from "./eccb-related.ts";
 export { expectedWeoEdition } from "./weo-calendar.ts";
 import { expectedWeoEdition } from "./weo-calendar.ts";
@@ -264,7 +264,7 @@ async function indicatorFromWb(ctx: Ctx, def: IndicatorDef, country: Country, op
 
 export async function indicatorFromDbnomics(ctx: Ctx, def: IndicatorDef, country: Country, opts: SeriesOpts): Promise<SeriesResult> {
   const [provider, dataset, template] = def.dbnomics!;
-  const code = template.replace("{ISO3}", country.iso3);
+  const code = template.replace("{ISO3}", provider === "IMF" && dataset.startsWith("WEO:") ? weoCountryCode(country.iso3, "dbnomics") : country.iso3);
   const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx) });
   const citation = dbnomicsCitation(ctx, {
     providerName: s.providerName,
@@ -925,11 +925,17 @@ export async function getIndicatorAtEdition(
   // at the IMF is never fatal — it falls through with the DBnomics error as
   // the reported one, since DBnomics covers far more editions.
   const imfVintage = IMF_VINTAGE_FLOWS[edition];
+  let imfAnswer = "";
   if (imfVintage) {
     try {
       return await indicatorFromImfVintage(ctx, def, country, edition, imfVintage, codeTemplate, opts);
-    } catch {
-      // fall through to DBnomics
+    } catch (e) {
+      // Fall through to DBnomics. If that fails too, the caller is told the
+      // IMF answered, because an edition that is not ingested at DBnomics is
+      // then not the whole story.
+      if (e instanceof NoSeriesForKeyError) {
+        imfAnswer = `The IMF's own ${edition} dataflow answered and holds no series for ${country.name} on this indicator, so that edition may not cover it. `;
+      }
     }
   }
 
@@ -939,12 +945,25 @@ export async function getIndicatorAtEdition(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new ToolError(
-      `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}: ${msg} ` +
+      `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}. ${imfAnswer}DBnomics: ${/[.!?]$/.test(msg) ? msg : `${msg}.`} ` +
         `DBnomics's dated WEO editions have been confirmed to exist back to 2008-04 (2011-10 is not loadable there). A date far outside that range, or a future date past the current edition, may not have a matching edition ingested.`,
       { indicator: def.key, country: country.iso3, edition },
       isTransientUpstreamError(e) ? "upstream_unavailable" : undefined,
     );
   }
+}
+
+/** Economies the WEO files under a code other than ISO3. The IMF's dated vintage
+ * dataflows and DBnomics's WEO datasets differ on Kosovo. Checked live
+ * 2026-12-15 on WEO_2026_APR_VINTAGE and WEO:2025-04. */
+const WEO_COUNTRY_CODES: Readonly<Record<string, { imf_vintage: string; dbnomics: string }>> = {
+  PSE: { imf_vintage: "WBG", dbnomics: "WBG" },
+  XKX: { imf_vintage: "KOS", dbnomics: "UVK" },
+};
+
+/** The code a WEO series id uses for this economy on the given channel. */
+export function weoCountryCode(iso3: string, channel: "imf_vintage" | "dbnomics"): string {
+  return WEO_COUNTRY_CODES[iso3]?.[channel] ?? iso3;
 }
 
 /**
@@ -1057,12 +1076,17 @@ async function indicatorFromImfVintage(
   // the middle token, and its key order is COUNTRY.INDICATOR.FREQUENCY.
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
-  const key = `${country.iso3}.${imfCode}.A`;
+  const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
   const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
   const { flowId } = imfVintageLabel(flow);
+  // The flow carries no per-observation status, so the edition year is the
+  // boundary, exactly as on the DBnomics path. Without this the edition's
+  // forecasts were returned as actuals.
+  const projNote = weoProjectionNote(`WEO:${edition}`, s.observations);
+  markWeoProjections(`WEO:${edition}`, s.observations);
   return finishSeries(
     {
       series_id: `imf-sdmx/${flowId}/${key}`,
@@ -1073,6 +1097,7 @@ async function indicatorFromImfVintage(
       citation: imfVintageCitation(ctx, { flow, key, seriesName: `${def.label}, ${country.name}`, apiUrl: s.apiUrl }),
       notes: [
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
+        ...(projNote ? [projNote] : []),
       ],
     },
     opts,
