@@ -24,11 +24,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleRequest, type Env } from "../src/index.ts";
 import { _clearMemCache } from "../src/core/upstream.ts";
-import { IMF_VINTAGE_FLOWS } from "../src/core/series.ts";
+import { IMF_VINTAGE_FLOWS, imfLatestActualNote, weoCountryCode } from "../src/core/series.ts";
 
 /** Real IMF SDMX 3.0 shape: `data` envelope, `structures` array, string obs
  * values, and periods keyed by `value` (NOT `id`). */
-function imfVintageBody(periods: string[], values: string[]): string {
+function imfVintageBody(periods: string[], values: string[], latestActual?: string): string {
   return JSON.stringify({
     meta: {},
     data: {
@@ -42,6 +42,8 @@ function imfVintageBody(periods: string[], values: string[]): string {
               observations: Object.fromEntries(values.map((v, i) => [String(i), [v]])),
             },
           },
+          // COUNTRY x INDICATOR group, as `attributes=all` returns it.
+          ...(latestActual ? { dimensionGroupAttributes: { "0:0::": [[latestActual]] } } : {}),
         },
       ],
       structures: [
@@ -57,6 +59,7 @@ function imfVintageBody(periods: string[], values: string[]): string {
             observation: [{ id: "TIME_PERIOD", keyPosition: 3, values: periods.map((p) => ({ value: p })) }],
           },
           measures: { observation: [{ id: "OBS_VALUE" }] },
+          ...(latestActual ? { attributes: { dimensionGroup: [{ id: "LATEST_ACTUAL_ANNUAL_DATA" }] } } : {}),
         },
       ],
     },
@@ -339,4 +342,88 @@ test("an edition with no IMF vintage flow goes straight to DBnomics without prob
     !calls.some((u) => u.includes("api.imf.org")),
     "the IMF must only be attempted for editions enumerated in IMF_VINTAGE_FLOWS — never by guessing a flow id",
   );
+});
+
+test("the IMF's own last actual year is quoted, and the edition-year labels do not move", async () => {
+  const calls: string[] = [];
+  const notesFor = async (latestActual?: string) => {
+    calls.length = 0;
+    _clearMemCache();
+    const prev = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push(url);
+      if (url.includes("api.imf.org")) return new Response(imfVintageBody(["2023", "2024", "2025"], ["2.9", "2.8", "2.0"], latestActual), { status: 200 });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const res = await handleRequest(
+        new Request("https://statcite.com/v1/verify?indicator=gdp_growth&country=USA&period=2024&value=2.8&as_of=2026-01-15"),
+        {} as Env,
+      );
+      return (await res.json()) as any;
+    } finally {
+      globalThis.fetch = prev;
+      _clearMemCache();
+    }
+  };
+
+  const calendar = await notesFor("2023");
+  assert.ok(calls.some((u) => u.includes("api.imf.org") && u.includes("attributes=all")), calls.join(" "));
+  assert.ok(
+    calendar.notes.includes(
+      "The IMF states 2023 as the latest actual annual data for this series in its 2025-10 edition. Any later year in that edition is an IMF estimate or projection.",
+    ),
+    JSON.stringify(calendar.notes),
+  );
+  // 2024 is before the edition year, so the label stays the hedged one.
+  assert.equal(calendar.observation_status, "estimate_or_actual");
+  assert.equal(calendar.is_projection, false);
+
+  const fiscal = await notesFor("FY2024/25");
+  const line = fiscal.notes.find((n: string) => n.startsWith("The IMF states"));
+  assert.match(line, /^The IMF states FY2024\/25 as the latest actual annual data/);
+  assert.match(line, /quotes that label as published and does not convert it/);
+  assert.doesNotMatch(line, /later year/, "a fiscal-year label is quoted, never read as a calendar year");
+
+  const none = await notesFor(undefined);
+  assert.ok(!none.notes.some((n: string) => n.startsWith("The IMF states")), "no attribute, no statement");
+  assert.equal(imfLatestActualNote("", "2025-10"), undefined);
+  assert.doesNotMatch(imfLatestActualNote("2025", "2025-10")!, /later year/, "a marker at the edition year is only quoted");
+});
+
+test("World, Euro area and European Union use the IMF's group codes, and no other group is mapped", () => {
+  assert.equal(weoCountryCode("WLD", "imf_vintage"), "G001");
+  assert.equal(weoCountryCode("EMU", "imf_vintage"), "G163");
+  assert.equal(weoCountryCode("EUU", "imf_vintage"), "G998");
+  for (const iso3 of ["WLD", "EMU", "EUU"]) assert.equal(weoCountryCode(iso3, "dbnomics"), iso3);
+  for (const iso3 of ["HIC", "LIC", "LMC", "UMC", "LCN", "SSF", "EAS", "ECS", "MEA", "NAC", "SAS"]) {
+    assert.equal(weoCountryCode(iso3, "imf_vintage"), iso3, `${iso3} has no IMF group with the same membership`);
+  }
+});
+
+test("a dated group figure is requested under the IMF code and says whose aggregate it is", async () => {
+  _clearMemCache();
+  const prev = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push(url);
+    return url.includes("/G163.NGDP_RPCH.A")
+      ? new Response(imfVintageBody(["2023", "2024"], ["0.4", "0.9"], "2024"), { status: 200 })
+      : new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const res = await handleRequest(
+      new Request("https://statcite.com/v1/verify?indicator=gdp_growth&country=EMU&period=2023&value=0.4&as_of=2026-01-15"),
+      {} as Env,
+    );
+    const body = (await res.json()) as any;
+    assert.equal(body.verdict, "match", JSON.stringify(body));
+    assert.ok(calls.some((u) => u.includes("/G163.NGDP_RPCH.A")), calls.join(" "));
+    assert.ok(body.notes.some((n: string) => /^This is the IMF's own figure for the group it names Euro area/.test(n)), JSON.stringify(body.notes));
+  } finally {
+    globalThis.fetch = prev;
+    _clearMemCache();
+  }
 });

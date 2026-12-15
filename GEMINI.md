@@ -33,8 +33,9 @@ Extract every claim (indicator + country + period + value) and send them to
 - `close`, replace with the official value and cite it.
 - `mismatch`. Replace it, and read `diagnostics` (wrong year, percent-vs-
   decimal, unit scaling, sign flips). Also check `revision_check`: if
-  `matches_previous_vintage` is true, the figure was right when written and has
-  since been revised, say that, rather than implying an error.
+  `matches_previous_vintage` is true, follow `revision_check.note`. It says
+  either that the figure has since been revised, which is no error by the
+  author, or that the official figure comes from a different dataset.
 - `cannot_verify`, report the reason the tool gives. Do not substitute a
   number from memory.
 

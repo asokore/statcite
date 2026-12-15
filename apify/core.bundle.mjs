@@ -3427,7 +3427,15 @@ async function getIndicatorAtEdition(ctx, def, country, edition, opts = {}) {
 }
 var WEO_COUNTRY_CODES = {
   PSE: { imf_vintage: "WBG", dbnomics: "WBG" },
-  XKX: { imf_vintage: "KOS", dbnomics: "UVK" }
+  XKX: { imf_vintage: "KOS", dbnomics: "UVK" },
+  // Groups, by name in the IMF's own CL_WEO_COUNTRY codelist (read
+  // 2026-12-15): "World", "Euro Area (EA)", "European Union (EU)". DBnomics's
+  // WEO dataset carries no groups, so there they stay unmapped and fail. The
+  // World Bank's income groups and regions have no IMF group with the same
+  // name and membership, so they are never mapped.
+  WLD: { imf_vintage: "G001" },
+  EMU: { imf_vintage: "G163" },
+  EUU: { imf_vintage: "G998" }
 };
 function weoCountryCode(iso3, channel) {
   return WEO_COUNTRY_CODES[iso3]?.[channel] ?? iso3;
@@ -3466,17 +3474,24 @@ function imfVintageCitation(ctx, opts) {
     datasetLabel: label
   });
 }
+function imfLatestActualNote(value, edition) {
+  if (!value) return void 0;
+  const stated = `The IMF states ${value} as the latest actual annual data for this series in its ${edition} edition.`;
+  if (!/^\d{4}$/.test(value)) return `${stated} StatCite quotes that label as published and does not convert it to a calendar year.`;
+  return Number(value) < Number(edition.slice(0, 4)) ? `${stated} Any later year in that edition is an IMF estimate or projection.` : stated;
+}
 async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTemplate, opts) {
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0 });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
   const { flowId } = imfVintageLabel(flow);
   const projNote = weoProjectionNote(`WEO:${edition}`, s.observations);
   markWeoProjections(`WEO:${edition}`, s.observations);
+  const latestActualNote = imfLatestActualNote(s.groupAttributes?.LATEST_ACTUAL_ANNUAL_DATA, edition);
   return finishSeries(
     {
       series_id: `imf-sdmx/${flowId}/${key}`,
@@ -3487,7 +3502,9 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
       citation: imfVintageCitation(ctx, { flow, key, seriesName: `${def.label}, ${country.name}`, apiUrl: s.apiUrl }),
       notes: [
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
-        ...projNote ? [projNote] : []
+        ...projNote ? [projNote] : [],
+        ...latestActualNote ? [latestActualNote] : [],
+        ...country.aggregate ? [`This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`] : []
       ]
     },
     opts
@@ -4963,7 +4980,7 @@ async function verifyStat(ctx, p) {
   let revisionCheck;
   if (verdict === "mismatch" && isRegistry && !p.as_of && !p.strict_source) {
     const def = getIndicatorDef(p.indicator);
-    if (def?.dbnomics && p.country) {
+    if (def?.dbnomics && p.country && !requireCountry(p.country).aggregate) {
       const nowDate = ctx.now ? ctx.now() : /* @__PURE__ */ new Date();
       const prevEdition = previousWeoEdition(expectedWeoEdition(nowDate));
       const nextLabel = nextExpectedWeoEditionLabel(nowDate);
@@ -4974,6 +4991,7 @@ async function verifyStat(ctx, p) {
         });
         const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
+        const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
         const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
         revisionCheck = {
           status: "checked",
@@ -4981,7 +4999,7 @@ async function verifyStat(ctx, p) {
           previous_value: prevValue,
           matches_previous_vintage: matches,
           next_edition_expected: nextLabel,
-          note: matches ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The figure was likely accurate when written and has since been revised. Treat this as a revision event, not necessarily an author error. Cite the current official value going forward.` : `The claim does not match the previous IMF vintage either (WEO ${prevEdition}: ${prevValue ?? "no value for this period"}).`
+          note: matches && !servedFromWeo ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The official figure comes from a different dataset (${result.series_id}), so the gap may be a difference between the two datasets or a later revision. Cite the official value and name its source.` : matches ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The figure was likely accurate when written and has since been revised. Treat this as a revision event, not necessarily an author error. Cite the current official value going forward.` : `The claim does not match the previous IMF vintage either (WEO ${prevEdition}: ${prevValue ?? "no value for this period"}).`
         };
         if (matches) diagnostics.push(revisionCheck.note);
       } catch {

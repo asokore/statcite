@@ -21,9 +21,10 @@ export type Verdict = "match" | "close" | "mismatch" | "cannot_verify";
  *   measured outturn. Added in 1.4.1 (additive enum extension): "actual" was too
  *   strong a claim for these.
  * - "estimate_or_actual": IMF WEO/Fiscal Monitor observation BEFORE the projection
- *   boundary — the IMF's true "latest actual" year varies by country and series and
- *   is not exposed by the data path, so recent pre-boundary values may be IMF staff
- *   estimates rather than confirmed outturns. Never read this as "confirmed actual".
+ *   boundary — the IMF's true "latest actual" year varies by country and series, so
+ *   recent pre-boundary values may be IMF staff estimates rather than confirmed
+ *   outturns. Only the IMF's dated vintage flows state that year, and there the
+ *   result's notes quote it. Never read this as "confirmed actual".
  * - "projection": at/after the heuristic boundary — an IMF estimate/projection.
  * - "unknown": no observation matched the claimed period, OR the series is an
  *   explicit id outside StatCite's classification (arbitrary DBnomics series
@@ -61,11 +62,14 @@ export interface VerifyResult {
   notes: string[];
   /** Present on MISMATCH verdicts for indicators with a dated IMF WEO source:
    * the claim is re-judged against the PREVIOUS WEO edition. A claim that
-   * matches the previous vintage was likely accurate when written and has
+   * matches the previous vintage, where the official figure is itself from the
+   * WEO, was likely accurate when written and has
    * since been revised — a revision event, not necessarily an author error
    * (the same courtesy this project's own benchmark methodology extends to
    * models). status "unavailable" means the probe could not retrieve the
-   * previous edition and no judgment is offered — never a guess. */
+   * previous edition and no judgment is offered — never a guess. Where the
+   * official figure comes from another dataset the note says the gap may be a
+   * difference between datasets. Absent for aggregates. */
   revision_check?: {
     status: "checked" | "unavailable";
     previous_edition?: string;
@@ -408,10 +412,15 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
   // one extra fetch, mismatch path only, advisory only, degrades honestly.
   // Skipped under as_of (the caller already pinned a vintage) and under
   // strict_source (the probe is by nature a different source path).
+  // Skipped for aggregates too: the IMF's group and the World Bank's group of
+  // the same name are different figures, so a match says nothing about revision.
+  // Only a figure that is itself from the WEO can be called revised on this
+  // evidence. For the others (World Bank, Fiscal Monitor) a match may equally be
+  // the gap between two datasets, and the note says so.
   let revisionCheck: VerifyResult["revision_check"];
   if (verdict === "mismatch" && isRegistry && !p.as_of && !p.strict_source) {
     const def = getIndicatorDef(p.indicator);
-    if (def?.dbnomics && p.country) {
+    if (def?.dbnomics && p.country && !requireCountry(p.country).aggregate) {
       const nowDate = ctx.now ? ctx.now() : new Date();
       const prevEdition = previousWeoEdition(expectedWeoEdition(nowDate));
       const nextLabel = nextExpectedWeoEditionLabel(nowDate);
@@ -422,6 +431,7 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
         });
         const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
+        const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
         const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
         revisionCheck = {
           status: "checked",
@@ -429,7 +439,9 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
           previous_value: prevValue,
           matches_previous_vintage: matches,
           next_edition_expected: nextLabel,
-          note: matches
+          note: matches && !servedFromWeo
+            ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The official figure comes from a different dataset (${result.series_id}), so the gap may be a difference between the two datasets or a later revision. Cite the official value and name its source.`
+            : matches
             ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The figure was likely accurate when written and has since been revised. Treat this as a revision event, not necessarily an author error. Cite the current official value going forward.`
             : `The claim does not match the previous IMF vintage either (WEO ${prevEdition}: ${prevValue ?? "no value for this period"}).`,
         };

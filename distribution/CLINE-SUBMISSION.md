@@ -44,8 +44,8 @@ and verified. Drag it into the issue's upload field.
 > *claimed* figure against the official series and returns
 > match/close/mismatch/cannot_verify with diagnostics for the classic errors
 > (wrong year, percent-vs-decimal, unit scaling, sign flips). On a mismatch it
-> re-checks against the previous IMF vintage, so a figure that was correct when
-> written and has since been revised is reported as a revision, not an error.
+> re-checks against the previous IMF vintage where one exists, which helps tell a
+> figure that has since been revised from one that was wrong.
 > When the source cannot support a verdict it says so rather than guessing.
 >
 > Setup is a single URL, nothing to install, no key to obtain.

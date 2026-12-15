@@ -22,6 +22,21 @@ carry, and `forecast_track_record` says why when it lists no years. In its
 newest edition that has a value, and a note says so. Turks and Caicos
 Islands was listed twice in the country table and is now listed once.
 
+A dated answer from those two IMF editions now quotes the last year the IMF
+states as actual data for that series, where it states one, so a past year the IMF still counts as
+an estimate can be recognised. Fiscal-year labels are quoted as published. The
+status fields do not change. World, Euro area and European Union now resolve in
+those two editions for the indicators the IMF publishes for them, which for
+World is GDP growth alone. They are the IMF's own group figures, and a note says
+they can differ from the World Bank aggregates of the same name.
+
+The revision check on a mismatch no longer calls a gap a revision when the
+official figure comes from a different dataset than the World Economic Outlook.
+GDP growth is served from the World Bank, so a claim that matched the previous
+IMF edition could be told its figure had since been revised when the two sources
+differ. The note now says the gap may be a difference between the datasets.
+Aggregates no longer carry a revision check.
+
 In `published_parameter_ranges`, four notes on the 2014 Caribbean chapter are
 corrected. The low-debt multiplier of 0.77 now says it is the long-run cumulative
 spending multiplier. The two tax multipliers now explain why one is printed

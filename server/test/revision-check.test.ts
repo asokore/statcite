@@ -5,6 +5,7 @@
 // Self-contained stub, like as-of.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { handleRequest, type Env } from "../src/index.ts";
 import { _clearMemCache } from "../src/core/upstream.ts";
 import { dmValuesBody, DM_CODES, STANDARD_DM_METADATA, isDataMapperValuesUrl, isDataMapperMetadataUrl } from "./dm-fixtures.ts";
@@ -128,4 +129,63 @@ test("revision probe does NOT fire on match, under strict_source, or under as_of
   const strict = await verify({ indicator: "govt_debt_gdp", country: "USA", period: "2023", claimed_value: 130.0, strict_source: true });
   assert.equal(strict.verdict, "mismatch");
   assert.equal(strict.revision_check, undefined, "strict_source must suppress the probe");
+});
+
+/** World Bank growth of 2.0 for 2023 beside an IMF previous edition of 3.3. */
+function installGrowthStub(iso3: string): string[] {
+  _clearMemCache();
+  const dated: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("api.worldbank.org")) {
+      const row = (date: string, value: number) => ({
+        indicator: { id: "NY.GDP.MKTP.KD.ZG", value: "GDP growth (annual %)" },
+        country: { id: "XX", value: iso3 }, countryiso3code: iso3, date, value, unit: "", obs_status: "", decimal: 1,
+      });
+      return new Response(JSON.stringify([{ page: 1, pages: 1, per_page: 500, total: 2, lastupdated: "2026-12-01" }, [row("2024", 2.1), row("2023", 2.0)]]), { status: 200 });
+    }
+    if (url.includes("NGDP_RPCH") && url.includes("api.db.nomics.world")) {
+      dated.push(url);
+      const ed = decodeURIComponent(url).match(/WEO:(\d{4}-\d{2})/)?.[1] ?? "0000-00";
+      return new Response(JSON.stringify({ series: { docs: [{
+        series_code: `${iso3}.NGDP_RPCH.pcent_change`, series_name: "Growth", dataset_code: `WEO:${ed}`, dataset_name: "WEO", provider_code: "IMF",
+        period: ["2022", "2023", "2024"], value: [3.1, 3.3, 3.4],
+      }] } }), { status: 200 });
+    }
+    if (url.includes("api.imf.org")) dated.push(url);
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  return dated;
+}
+
+test("a World Bank figure beside an IMF edition is never called a revision", async () => {
+  const dated = installGrowthStub("USA");
+  const r = await verify({ indicator: "gdp_growth", country: "USA", period: "2023", claimed_value: 3.3 });
+  assert.equal(r.verdict, "mismatch", JSON.stringify(r));
+  assert.match(r.series.id, /^worldbank\//);
+  assert.ok(dated.length >= 1);
+  assert.equal(r.revision_check?.matches_previous_vintage, true);
+  assert.match(r.revision_check.note, /comes from a different dataset \(worldbank\/NY\.GDP\.MKTP\.KD\.ZG\)/);
+  assert.doesNotMatch(JSON.stringify(r), /has since been revised|revision event/);
+});
+
+test("an aggregate gets no revision check, because the IMF's group is a different figure", async () => {
+  for (const iso3 of ["WLD", "EMU", "EUU"]) {
+    const dated = installGrowthStub(iso3);
+    const r = await verify({ indicator: "gdp_growth", country: iso3, period: "2023", claimed_value: 3.3 });
+    assert.equal(r.verdict, "mismatch", JSON.stringify(r));
+    assert.equal(r.revision_check, undefined);
+    assert.deepEqual(dated, [], `${iso3}: no dated edition is read`);
+  }
+});
+
+test("published agent instructions point to revision_check.note, never to a bare revision claim", () => {
+  for (const file of ["skill/statcite/SKILL.md", "GEMINI.md"]) {
+    const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8").replace(/\s+/g, " ");
+    assert.match(text, /revision_check\.note/, file);
+    assert.match(text, /comes from a different dataset/, file);
+    // The two sentences that shipped until 2026-12-15.
+    assert.doesNotMatch(text, /accurate against the previous IMF edition and has since been revised/, file);
+    assert.doesNotMatch(text, /the figure was right when written and has since been revised/, file);
+  }
 });

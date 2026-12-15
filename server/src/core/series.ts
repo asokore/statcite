@@ -956,9 +956,17 @@ export async function getIndicatorAtEdition(
 /** Economies the WEO files under a code other than ISO3. The IMF's dated vintage
  * dataflows and DBnomics's WEO datasets differ on Kosovo. Checked live
  * 2026-12-15 on WEO_2026_APR_VINTAGE and WEO:2025-04. */
-const WEO_COUNTRY_CODES: Readonly<Record<string, { imf_vintage: string; dbnomics: string }>> = {
+const WEO_COUNTRY_CODES: Readonly<Record<string, { imf_vintage: string; dbnomics?: string }>> = {
   PSE: { imf_vintage: "WBG", dbnomics: "WBG" },
   XKX: { imf_vintage: "KOS", dbnomics: "UVK" },
+  // Groups, by name in the IMF's own CL_WEO_COUNTRY codelist (read
+  // 2026-12-15): "World", "Euro Area (EA)", "European Union (EU)". DBnomics's
+  // WEO dataset carries no groups, so there they stay unmapped and fail. The
+  // World Bank's income groups and regions have no IMF group with the same
+  // name and membership, so they are never mapped.
+  WLD: { imf_vintage: "G001" },
+  EMU: { imf_vintage: "G163" },
+  EUU: { imf_vintage: "G998" },
 };
 
 /** The code a WEO series id uses for this economy on the given channel. */
@@ -1062,6 +1070,22 @@ export function imfVintageCitation(
   });
 }
 
+/** The IMF's own statement of the last actual year for one series in a dated
+ * vintage. It is quoted beside the edition-year label and never replaces it.
+ * Measured 2026-12-15 over six indicators in both vintages: no economy with a
+ * calendar-year marker had an edition-year projection the IMF counts as actual,
+ * while up to 115 of 196 had an earlier year the IMF still counts as an
+ * estimate. Some markers are fiscal years ("FY2024/25"). Which WEO year that
+ * fills varies by country, so the label is quoted and never converted. */
+export function imfLatestActualNote(value: string | undefined, edition: string): string | undefined {
+  if (!value) return undefined;
+  const stated = `The IMF states ${value} as the latest actual annual data for this series in its ${edition} edition.`;
+  if (!/^\d{4}$/.test(value)) return `${stated} StatCite quotes that label as published and does not convert it to a calendar year.`;
+  // A marker at or past the edition year would contradict the projection label,
+  // so then it is only quoted. None was found on 2026-12-15.
+  return Number(value) < Number(edition.slice(0, 4)) ? `${stated} Any later year in that edition is an IMF estimate or projection.` : stated;
+}
+
 /** Fetch one dated WEO vintage straight from api.imf.org (SDMX 3.0). */
 async function indicatorFromImfVintage(
   ctx: Ctx,
@@ -1077,7 +1101,7 @@ async function indicatorFromImfVintage(
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
@@ -1087,6 +1111,7 @@ async function indicatorFromImfVintage(
   // forecasts were returned as actuals.
   const projNote = weoProjectionNote(`WEO:${edition}`, s.observations);
   markWeoProjections(`WEO:${edition}`, s.observations);
+  const latestActualNote = imfLatestActualNote(s.groupAttributes?.LATEST_ACTUAL_ANNUAL_DATA, edition);
   return finishSeries(
     {
       series_id: `imf-sdmx/${flowId}/${key}`,
@@ -1098,6 +1123,10 @@ async function indicatorFromImfVintage(
       notes: [
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
         ...(projNote ? [projNote] : []),
+        ...(latestActualNote ? [latestActualNote] : []),
+        ...(country.aggregate
+          ? [`This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`]
+          : []),
       ],
     },
     opts,
