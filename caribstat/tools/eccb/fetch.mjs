@@ -23,6 +23,8 @@
 // StatCite's licence ledger with its scope and attribution wording, output of
 // this module must not be published or served.
 
+import { fetchWithRetry } from "../retry.mjs";
+
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 
@@ -357,11 +359,10 @@ export function toEccbDate(v, edge = "start") {
 }
 
 async function get(url, cookies = "") {
-  const res = await fetch(url, {
+  const { res, body: html } = await fetchWithRetry(url, {
     headers: { "user-agent": UA, ...(cookies ? { cookie: cookies } : {}) },
-    signal: AbortSignal.timeout(45000),
+    timeoutMs: 45000,
   });
-  const html = await res.text();
   return { res, html, cookies: cookieHeader(res, cookies) };
 }
 
@@ -407,7 +408,7 @@ export async function fetchGeography(tableUrl, { token, cookies }, { countryCode
   body.append("frequency", String(freq).toUpperCase());
   if (startDate) body.append("start_date", toEccbDate(startDate, "start"));
   if (endDate) body.append("end_date", toEccbDate(endDate, "end"));
-  const res = await fetch(tableUrl, {
+  const { res, body: html } = await fetchWithRetry(tableUrl, {
     method: "POST",
     headers: {
       "user-agent": UA,
@@ -416,9 +417,8 @@ export async function fetchGeography(tableUrl, { token, cookies }, { countryCode
       referer: `${tableUrl}/${freq}`,
     },
     body,
-    signal: AbortSignal.timeout(60000),
+    timeoutMs: 60000,
   });
-  const html = await res.text();
   if (res.status === 419) {
     throw new Error(
       `ECCB POST 419 (CSRF/session mismatch) for country_code=${countryCode}. Re-open the session; this is a handshake fault, not a block or an absence of data.`,

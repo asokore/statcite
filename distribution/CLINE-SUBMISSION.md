@@ -29,7 +29,7 @@ and verified. Drag it into the issue's upload field.
   make it on a guess.
 
 - [ ] "The server is stable and ready for public use", true: live since
-  2026-07-25, versioned releases, CI smoke-tests production twice daily,
+  2026-07-25, versioned releases, CI smoke-tests production about daily,
   203 tests.
 
 ## 4. Additional information (optional): suggested text

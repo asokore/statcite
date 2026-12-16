@@ -4,8 +4,10 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Twice-daily live smoke against production: visible proof the service is
+    # Live smoke against production, about daily: visible proof the service is
     # alive (52% of audited MCP servers are dead; evaluators score aliveness).
+    # Two start times are listed because GitHub drops scheduled runs and starts
+    # others hours late: 16 ran from 2 to 16 December 2026, and none on the 14th.
     # The badge on README reflects this workflow's latest run.
     - cron: "17 6,18 * * *"
 # Nothing here writes to the repository, so the token is read-only whatever
@@ -75,8 +77,9 @@ jobs:
       - run: node bench/tools/equivalence.test.mjs
   smoke:
     # Live check against PRODUCTION (statcite.com), not localhost — on pushes
-    # it is advisory (continue-on-error); on the twice-daily schedule it is the
-    # aliveness signal itself, so a scheduled failure marks the run red.
+    # it is advisory (continue-on-error); on the schedule it is the aliveness
+    # signal itself, so a scheduled failure marks the run red. A source that is
+    # down is a warning on a green run (makeTally in smoke-call.mjs).
     runs-on: ubuntu-latest
     continue-on-error: ${{ github.event_name != 'schedule' }}
     defaults:

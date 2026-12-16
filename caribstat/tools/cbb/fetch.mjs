@@ -29,6 +29,8 @@
 // operator's obtained permission, and output stays unserved until that grant
 // is recorded in StatCite's licence ledger with its scope.
 
+import { fetchWithRetry } from "../retry.mjs";
+
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 
@@ -399,11 +401,10 @@ export function extractAttachment(html) {
 }
 
 async function get(url, cookies = "") {
-  const res = await fetch(url, {
+  const { res, body: html } = await fetchWithRetry(url, {
     headers: { "user-agent": UA, ...(cookies ? { cookie: cookies } : {}) },
-    signal: AbortSignal.timeout(45000),
+    timeoutMs: 45000,
   });
-  const html = await res.text();
   return { res, html, cookies: cookieHeader(res, cookies) };
 }
 
@@ -427,7 +428,7 @@ export async function fetchPage(session, page, listingPath) {
     end_date: "",
     contains: "",
   });
-  const res = await fetch(`${BASE}/news/fetchdata`, {
+  const { res, body: text } = await fetchWithRetry(`${BASE}/news/fetchdata`, {
     method: "POST",
     headers: {
       "user-agent": UA,
@@ -438,10 +439,10 @@ export async function fetchPage(session, page, listingPath) {
       referer: `${BASE}${listingPath}`,
     },
     body,
-    signal: AbortSignal.timeout(45000),
+    timeoutMs: 45000,
   });
   if (!res.ok) throw new Error(`CBB fetchdata HTTP ${res.status} (page ${page}) — check that every filter field is present and EMPTY`);
-  const json = await res.json();
+  const json = JSON.parse(text);
   return typeof json?.html === "string" ? json.html : "";
 }
 
@@ -456,9 +457,9 @@ export async function resolveAttachment(itemUrl, cookies = "") {
 
 /** Download a spreadsheet as a Buffer. */
 export async function downloadAttachment(url) {
-  const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(90000), redirect: "follow" });
+  const { res, body } = await fetchWithRetry(url, { headers: { "user-agent": UA }, timeoutMs: 90000, redirect: "follow" }, (r) => r.arrayBuffer());
   if (!res.ok) throw new Error(`CBB attachment HTTP ${res.status} for ${url}`);
-  return Buffer.from(await res.arrayBuffer());
+  return Buffer.from(body);
 }
 
 /** CBB stamps currency in the CDN filename prefix: 2026-05-03-15-36-54-Name.xlsx.

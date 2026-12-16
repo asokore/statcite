@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ingestTable } from "./ingest.mjs";
 import { tableById } from "./catalogue.mjs";
+import { ledgerPath } from "../checkpoint.mjs";
 
 const TABLE = "central-government-fiscal-accounts";
 const GEOS = [
@@ -115,6 +116,47 @@ test("a moved query window routes the stampless run to a full fetch", () => scra
   const r = await run(dir, bank, { now: DAY4, endDate: 2027 });
   assert.equal(r.skipped, false);
   assert.ok(r.requests.includes("POST"));
+  assert.match(r.reason, /^query window changed/);
+}));
+
+test("a refused skip says why, on both paths, and a deep run gives no reason", () => scratch(async (dir) => {
+  const bank = initialBank();
+  const deep = await run(dir, bank, { deep: true, now: DAY1 });
+  assert.equal(deep.reason, undefined, "nothing was refused: the run never tried to skip");
+  // Content path: the live page disagrees with one stored cell.
+  bank.values.XCU[0][2024] = 5555;
+  const moved = await run(dir, bank, { now: DAY4 });
+  assert.equal(moved.skipped, false);
+  assert.match(moved.reason, /^XCU: "Total Revenue and Grants" 2024 is 5555 live, 1002 stored$/);
+  // Stamp path, refused by the ledger: the bank republished.
+  bank.stamp = "30 September 2026";
+  const stamped = await run(dir, bank, { now: DAY4 });
+  assert.match(stamped.reason, /^source republished/);
+  // Stamp path, allowed by the ledger and refused by the files we hold.
+  await rm(path.join(dir, TABLE, "a", "AIA.json"));
+  const lost = await run(dir, bank, { now: DAY4 });
+  assert.equal(lost.skipped, false);
+  assert.equal(lost.reason, "no stored document for AIA");
+}));
+
+test("a table whose page cannot be opened fails on its own and leaves our files and ledger alone", () => scratch(async (dir) => {
+  const bank = initialBank();
+  await run(dir, bank, { deep: true, now: DAY1 });
+  const held = async () => [await readDoc(dir, "AIA"), await readDoc(dir, "XCU"), JSON.parse(await readFile(ledgerPath(dir), "utf8"))];
+  const before = await held();
+  assert.equal(before[2].entries[`${TABLE}/a`].last_full_fetch_at, DAY1, "there is a ledger entry to protect");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response("down", { status: 500 });
+  let r;
+  try {
+    r = await ingestTable(TABLE, { freq: "a", geographies: GEOS, dataDir: dir, gapMs: 0, startDate: 2022, endDate: 2026, now: DAY4 });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(r.skipped, false);
+  assert.deepEqual(r.results.map((x) => [x.iso3, x.ok]), [["AIA", false], ["XCU", false]]);
+  assert.match(r.results[0].problems[0], /^not read: ECCB GET 500/);
+  assert.deepEqual(await held(), before);
 }));
 
 test("a printed stamp takes the stamp path, even when the content matches", () => scratch(async (dir) => {

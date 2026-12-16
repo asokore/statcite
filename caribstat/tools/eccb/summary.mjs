@@ -51,6 +51,7 @@ export function summarise(tableResults, { freq } = {}) {
     }
     const ok = r.results.filter((x) => x.ok).length;
     lines.push(`\n${r.tableId} [${freq ?? r.freq}] — ${ok}/${r.results.length} geographies`);
+    if (r.reason) lines.push(`  re-read in full: ${r.reason}`);
     for (const x of r.results) {
       if (!x.ok) failures++;
       else {

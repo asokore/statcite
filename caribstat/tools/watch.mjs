@@ -57,6 +57,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CBB_LISTINGS, CBB_HUBS, openListing, fetchPage, publicationFamily, cardDate } from "./cbb/fetch.mjs";
 import { TABLES, ECCB_GEOGRAPHIES } from "./eccb/catalogue.mjs";
+import { fetchWithRetry } from "./retry.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -374,9 +375,9 @@ export function decide({ items, offeredTables, held, collectedTables, state, tod
 }
 
 async function get(url) {
-  const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(45000) });
+  const { res, body } = await fetchWithRetry(url, { headers: { "user-agent": UA }, timeoutMs: 45000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return res.text();
+  return body;
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 

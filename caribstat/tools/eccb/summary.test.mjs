@@ -18,6 +18,15 @@ test("skips are counted by their basis, never merged", () => {
   assert.equal(s.failures, 0);
 });
 
+test("a table that could not be skipped says why it was re-read, and others say nothing", () => {
+  const s = summarise([
+    { tableId: "t", skipped: false, reason: "no stored document for AIA", results: [fetched("unchanged")] },
+    { tableId: "u", skipped: false, results: [fetched("unchanged")] },
+  ], { freq: "a" });
+  assert.deepEqual(s.tableLines.filter((l) => l.includes("re-read in full")), ["  re-read in full: no stored document for AIA"]);
+  assert.equal(s.counts.skippedTables, 0);
+});
+
 test("stampless series are counted and said out loud, and withdrawn stamps separately", () => {
   const s = summarise([{ tableId: "t", results: [fetched("unchanged"), fetched("stamp-withdrawn"), fetched("republished", "2026-10-01")] }]);
   assert.equal(s.counts.stampless, 2);

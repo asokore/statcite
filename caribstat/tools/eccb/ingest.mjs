@@ -391,6 +391,9 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
   let session;
   let sessionUrl;
 
+  // Why an incremental run could not skip this table. Printed by the runner.
+  let refused;
+
   const perCountry = isPerCountry(def);
   const ledgerKey = `${def.id}/${freq}`;
   const window = windowKey(startDate, endDate);
@@ -412,7 +415,15 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
   // table. Fetching it and discarding it would save nothing.
   if (!perCountry) {
     const url = tableUrl(def, geographies[0]?.iso3);
-    session = await openTableSession(url, freq);
+    try {
+      session = await openTableSession(url, freq);
+    } catch (e) {
+      // The table's own page could not be opened, so none of it was read. It
+      // fails here and the run goes on to the next table. Uncaught, this ended
+      // the whole run and left every later table unread.
+      const problems = [`not read: ${String(e.message ?? e)}`];
+      return { tableId, freq, retrievedAt, skipped: false, results: geographies.map((g) => ({ iso3: g.iso3, ok: false, problems })) };
+    }
     sessionUrl = url;
     if (!deep) {
       // Two grounds for a skip, never mixed. With a stamp: the bank's own
@@ -425,7 +436,7 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
       if (session.dataAsAt) {
         const verdict = canSkip(ledger, ledgerKey, { liveStamp: session.dataAsAt, window });
         agree = verdict.skip ? await storedStampsAgree(def, freq, geographies, dataDir, session.dataAsAt) : { ok: false };
-        reason = verdict.why;
+        reason = agree.why ?? verdict.why;
         basis = "stamp";
       } else {
         // An unrecognised currency phrase is never grounds for a content skip:
@@ -439,8 +450,8 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
               defaultCountryCode: session.defaultCountryCode,
               lastFullFetchAt: gate.lastFullFetchAt,
             })
-          : { ok: false };
-        reason = agree.ok ? `no source stamp; live default rendering matches stored data (${agree.compared} cells)` : undefined;
+          : { ok: false, why: gate.why };
+        reason = agree.ok ? `no source stamp; live default rendering matches stored data (${agree.compared} cells)` : agree.why;
         basis = "content";
       }
       if (agree.ok) {
@@ -451,6 +462,7 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
           results: agree.held.map((h) => ({ ...h, ok: true, state: "unchanged", skipped: true })),
         };
       }
+      refused = reason;
     }
   }
 
@@ -532,7 +544,7 @@ export async function ingestTable(tableId, { freq = "a", geographies = ECCB_GEOG
     });
     await saveLedger(dataDir, ledger);
   }
-  return { tableId, freq, retrievedAt, skipped: false, results };
+  return { tableId, freq, retrievedAt, skipped: false, reason: refused, results };
 }
 
 export { TABLES };

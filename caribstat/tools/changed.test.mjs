@@ -82,6 +82,28 @@ test("a new period that OUR window move explains is our query, not the bank", as
   assert.equal(await classify(before, withPeriod(before, "2026"), MOVED), "our-query-changed");
 });
 
+test("a wider window that also brings a shaded future year is our query, not the bank", async () => {
+  // Six ECCB annual tables already print 2027. Asking for it adds the year AND
+  // its shading, and the trial of 16 December 2026 called 117 files republished.
+  const to2026 = { windowBefore: "2015..2026", windowAfter: "2015..2027" };
+  const before = { ...withPeriod(stampless(STAMPED), "2026"), future_periods: ["2026"] };
+  const after = { ...withPeriod(before, "2027"), future_periods: ["2026", "2027"] };
+  assert.equal(await classify(before, after, to2026), "our-query-changed");
+  // The first shaded year a table ever held: no list before, one after.
+  const { future_periods, ...plain } = before;
+  assert.equal(await classify(plain, { ...withPeriod(plain, "2027"), future_periods: ["2027"] }, to2026), "our-query-changed");
+});
+
+test("shading that moves on a year both documents hold is the bank's, window move or not", async () => {
+  const to2026 = { windowBefore: "2015..2026", windowAfter: "2015..2027" };
+  const before = { ...withPeriod(stampless(STAMPED), "2026"), future_periods: ["2026"] };
+  const settled = { ...withPeriod(before, "2027"), future_periods: ["2027"] };
+  assert.equal(await classify(before, settled, to2026), "republished", "2026 stopped being a projection");
+  const reshaded = { ...withPeriod(before, "2027"), future_periods: ["2025", "2026", "2027"] };
+  assert.equal(await classify(before, reshaded, to2026), "republished", "2025 became one");
+  assert.equal(await classify(before, { ...before, future_periods: [] }), "republished", "and with nothing else moving, window or not");
+});
+
 test("a new period with no window move, or an unknown one, is the bank adding a period", async () => {
   const before = stampless(STAMPED);
   const after = withPeriod(before, "2026");

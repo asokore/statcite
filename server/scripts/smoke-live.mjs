@@ -4,7 +4,7 @@
 //                                                 deployed Worker)
 // Network required either way; every call is a safe read-only one.
 import { handleRequest } from "../src/index.ts";
-import { makeCall } from "./smoke-call.mjs";
+import { makeCall, makeTally, withRetry } from "./smoke-call.mjs";
 
 const env = {
   ASSETS: { fetch: async () => new Response("site", { headers: { "content-type": "text/html" } }) },
@@ -21,9 +21,8 @@ const mcp = (body) =>
     body: JSON.stringify(body),
   });
 
-let failures = 0;
+const tally = makeTally();
 let id = 0;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // This smoke test hits ~20 live third-party endpoints. On the scheduled run a
 // failure paints the badge red as the aliveness signal — so a single transient
@@ -33,23 +32,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // upstream hiccup passes on the next attempt. Same transient-retry posture the
 // bench and the fetch layer already use. Only failures that LOOK transient are
 // retried — a logic failure (wrong verdict, missing field) fails fast.
-function looksTransient(payloadOrText) {
-  const s = typeof payloadOrText === "string" ? payloadOrText : JSON.stringify(payloadOrText ?? "");
-  return /upstream|reach upstream|aborted|transient|timeout|timed out|\b50[234]\b|\b599\b|ECONNRESET|fetch failed/i.test(s);
-}
-async function withRetry(attempt) {
-  let last;
-  for (let i = 0; i < 3; i++) {
-    last = await attempt();
-    if (last.ok || !looksTransient(last.detail)) return last;
-    await sleep(4000);
-  }
-  return { ...last, retried: true };
-}
+// An outage longer than the retries is printed DOWN and warned about, and does
+// not fail the run: 5 of the 16 scheduled runs from 2 to 16 December 2026 were
+// red for a World Bank, ECB or DBnomics outage while StatCite was answering.
+// withRetry and makeTally in smoke-call.mjs decide which failures may be excused
+// that way.
 
-async function tool(name, args, check) {
-  let payload;
-  const { ok, detail, retried } = await withRetry(async () => {
+async function tool(name, args, check, { strict = false } = {}) {
+  // The payload travels with its own attempt. Kept outside, the first attempt's
+  // outage would still be in hand when the last one failed for another reason.
+  const { ok, detail, retried, payload, ours } = await withRetry(async () => {
     const res = await mcp({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } });
     // Over the wire the body is not guaranteed to be JSON: an edge error page
     // is HTML, and res.json() would throw past withRetry. "non-JSON 502" is
@@ -61,23 +53,24 @@ async function tool(name, args, check) {
       return { ok: false, detail: `non-JSON ${res.status} body` };
     }
     const isError = Boolean(rpc?.result?.isError);
+    let payload;
     try { payload = JSON.parse(rpc?.result?.content?.[0]?.text ?? "null"); } catch { payload = rpc?.result?.content?.[0]?.text; }
     let ok = !isError;
     let detail = "";
     if (ok && check) {
       try { detail = check(payload) ?? ""; } catch (e) { ok = false; detail = e.message; }
     }
-    if (!ok) detail = JSON.stringify(payload).slice(0, 240);
-    return { ok, detail };
+    if (!ok) detail = `${detail ? `${detail} ` : ""}${JSON.stringify(payload ?? rpc).slice(0, 240)}`;
+    return { ok, detail, payload };
   });
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}${retried ? " (after retries)" : ""} ${name}(${JSON.stringify(args).slice(0, 90)}) ${detail}`);
+  const word = tally.record({ ok, payload, strict: strict || ours });
+  console.log(`${word}${retried ? " (after retries)" : ""} ${name}(${JSON.stringify(args).slice(0, 90)}) ${detail}`);
   return payload;
 }
 
 // Protocol
 const init = await mcp({ jsonrpc: "2.0", id: ++id, method: "initialize", params: { protocolVersion: "2025-11-25" } });
-console.log(`${init.status === 200 ? "PASS" : "FAIL"} initialize -> ${init.status}`);
+console.log(`${tally.record({ ok: init.status === 200, strict: true })} initialize -> ${init.status}`);
 const toolsList = await (await mcp({ jsonrpc: "2.0", id: ++id, method: "tools/list" })).json();
 console.log(`PASS tools/list -> ${toolsList.result.tools.length} tools`);
 
@@ -100,8 +93,7 @@ console.log(`PASS tools/list -> ${toolsList.result.tools.length} tools`);
   })).json();
   const r = disc?.result;
   const ok = r?.resultType === "complete" && Array.isArray(r?.supportedVersions) && r.supportedVersions.includes("2026-07-28");
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"} server/discover (2026-07-28) -> versions=${r?.supportedVersions?.join(",")} serverInfo=${r?.serverInfo?.version ?? r?._meta?.["io.modelcontextprotocol/serverInfo"]?.version}`);
+  console.log(`${tally.record({ ok, strict: true })} server/discover (2026-07-28) -> versions=${r?.supportedVersions?.join(",")} serverInfo=${r?.serverInfo?.version ?? r?._meta?.["io.modelcontextprotocol/serverInfo"]?.version}`);
 
   // Header/body disagreement must be refused, not served.
   const bad = await call("/mcp", {
@@ -119,14 +111,12 @@ console.log(`PASS tools/list -> ${toolsList.result.tools.length} tools`);
   });
   const badBody = await bad.json();
   const refused = bad.status === 400 && badBody?.error?.code === -32020;
-  if (!refused) failures++;
-  console.log(`${refused ? "PASS" : "FAIL"} header-mismatch must-refuse -> ${bad.status} code=${badBody?.error?.code}`);
+  console.log(`${tally.record({ ok: refused, strict: true })} header-mismatch must-refuse -> ${bad.status} code=${badBody?.error?.code}`);
 
   // And the legacy handshake still works, unshaped.
   const legacy = await (await mcp({ jsonrpc: "2.0", id: ++id, method: "initialize", params: { protocolVersion: "2025-06-18" } })).json();
   const legacyOk = legacy?.result?.protocolVersion === "2025-06-18" && legacy.result.resultType === undefined;
-  if (!legacyOk) failures++;
-  console.log(`${legacyOk ? "PASS" : "FAIL"} legacy initialize unchanged -> ${legacy?.result?.protocolVersion} (no modern shaping: ${legacy?.result?.resultType === undefined})`);
+  console.log(`${tally.record({ ok: legacyOk, strict: true })} legacy initialize unchanged -> ${legacy?.result?.protocolVersion} (no modern shaping: ${legacy?.result?.resultType === undefined})`);
 }
 
 // Core tools against live data
@@ -143,18 +133,19 @@ await tool("get_indicator", { indicator: "euro_area_hicp", country: "euro area",
   (p) => `euro HICP ${p.observations[0].period}=${p.observations[0].value}%`);
 // The XM-collision regression, live: "low income countries" must NOT return a
 // policy rate (it shares the BIS euro-area code) — here a REFUSAL is the pass,
-// so assert the negative inline rather than through tool() (which counts any
-// error as a failure).
+// so assert the negative inline rather than through tool() (which never
+// counts an error as a pass).
 {
   const rpc = await (await mcp({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "get_indicator", arguments: { indicator: "policy_rate", country: "LIC" } } })).json();
   const refused = Boolean(rpc?.result?.isError);
-  if (!refused) failures++;
-  console.log(`${refused ? "PASS" : "FAIL"} policy_rate(LIC) must-refuse (XM-collision guard) ${refused ? "" : "SERVED WRONG DATA"}`);
+  console.log(`${tally.record({ ok: refused, strict: true })} policy_rate(LIC) must-refuse (XM-collision guard) ${refused ? "" : "SERVED WRONG DATA"}`);
 }
 // The IMF's own dated WEO vintage (api.imf.org, SDMX 3.0). Assert the SOURCE,
 // not just a value: this path falls back to DBnomics on any failure, so a
 // value-only check would stay green while the IMF leg was silently dead — and
-// silently dead is exactly what its two guards exist to prevent.
+// silently dead is exactly what its two guards exist to prevent. So this one
+// check does go red when api.imf.org is down: the answer does not say why it
+// fell back.
 await tool("verify_stat", { indicator: "gdp_growth", country: "USA", period: "2023", claimed_value: 2.935, as_of: "2026-01-15" },
   (p) => {
     if (p.citation.source !== "International Monetary Fund") throw new Error(`wrong source ${p.citation.source}`);
@@ -184,10 +175,10 @@ await tool("get_series", { series_id: "dbnomics/IMF/WEO:latest/USA.GGXWDG_NGDP",
   (p) => `US WEO debt obs=${p.observations.length} last=${p.observations.at(-1).period}`);
 await tool("get_series", { series_id: "worldbank/SP.POP.TOTL", country: "IND", start_year: 2020 },
   (p) => `India pop ${p.observations.at(-1).period}=${(p.observations.at(-1).value / 1e9).toFixed(3)}bn`);
-await tool("search_indicators", { query: "reserves" }, (p) => `results=${p.results.length}`);
-const s = await tool("search", { query: "unemployment jamaica" }, (p) => p.results[0].id);
-await tool("fetch", { id: s.results[0].id }, (p) => `title='${p.title}'`);
-await tool("list_sources", {}, (p) => `sources=${p.sources.length}`);
+await tool("search_indicators", { query: "reserves" }, (p) => `results=${p.results.length}`, { strict: true });
+const s = await tool("search", { query: "unemployment jamaica" }, (p) => p.results[0].id, { strict: true });
+await tool("fetch", { id: s?.results?.[0]?.id ?? "indicator/unemployment_rate/JAM" }, (p) => `title='${p.title}'`);
+await tool("list_sources", {}, (p) => `sources=${p.sources.length}`, { strict: true });
 
 // Is the thing we are talking to actually the thing this tree describes? In
 // process this is trivially true; over the wire it is the assertion that catches
@@ -198,9 +189,12 @@ await tool("list_sources", {}, (p) => `sources=${p.sources.length}`);
   const res = await call("/v1/status");
   const body = await res.json().catch(() => null);
   const ok = body?.version === SERVER_VERSION;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"} deployed version ${body?.version} === source ${SERVER_VERSION}`);
+  console.log(`${tally.record({ ok, strict: true })} deployed version ${body?.version} === source ${SERVER_VERSION}`);
 }
+
+// The REST paths that read a publisher, which its outage may excuse. The rest
+// are StatCite's own pages and stay strict.
+const READS_A_SOURCE = /^\/v1\/(indicator|snapshot|verify|fx)\b/;
 
 // REST
 for (const path of [
@@ -215,16 +209,18 @@ for (const path of [
   "/v1/fx?amount=1&from=EUR&to=XCD",
   "/health",
 ]) {
-  const { ok, status, body, retried } = await withRetry(async () => {
+  const { ok, status, body, retried, payload, ours } = await withRetry(async () => {
     const res = await call(path);
     const body = await res.text();
-    // A transient upstream failure surfaces as 502 (upstream_error) or 500
+    // A transient upstream failure surfaces as 502 (upstream_unavailable) or 500
     // (crash) with the transient hint in the body; retry those, not a 4xx.
     const ok = res.status === 200;
-    return { ok, detail: ok ? "" : `${res.status} ${body}`, status: res.status, body };
+    let payload;
+    try { payload = JSON.parse(body); } catch { /* an edge error page is HTML, and is a failure */ }
+    return { ok, detail: ok ? "" : `${res.status} ${body}`, status: res.status, body, payload };
   });
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}${retried ? " (after retries)" : ""} GET ${path} -> ${status} ${body.slice(0, 110).replace(/\s+/g, " ")}`);
+  const word = tally.record({ ok, payload, strict: ours || !READS_A_SOURCE.test(path) });
+  console.log(`${word}${retried ? " (after retries)" : ""} GET ${path} -> ${status} ${body.slice(0, 110).replace(/\s+/g, " ")}`);
 }
 
 // The review notice is best effort, so its file going missing is otherwise
@@ -240,9 +236,9 @@ for (const path of [
       return { ok: false, detail: e.message };
     }
   });
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}${retried ? " (after retries)" : ""} caribstat reviews.json ${detail}`);
+  console.log(`${tally.record({ ok, strict: true })}${retried ? " (after retries)" : ""} caribstat reviews.json ${detail}`);
 }
 
-console.log(failures === 0 ? "\nSMOKE: ALL PASS" : `\nSMOKE: ${failures} FAILURES`);
-process.exit(failures === 0 ? 0 : 1);
+const { lines, exitCode } = tally.result();
+console.log(`\n${lines.join("\n")}`);
+process.exit(exitCode);

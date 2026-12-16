@@ -85,10 +85,17 @@ const withoutStamp = (doc) => Object.fromEntries(Object.entries(doc ?? {}).filte
 
 /** Everything except the observations must match, the series must be the same
  * rows in the same order, and every period BOTH documents hold must carry the
- * same value. True means the only difference is which periods are present. */
+ * same value and the same future shading. True means the only difference is
+ * which periods are present. */
 function sameContentOnOverlap(a, b) {
-  const frame = (d) => canonical({ ...withoutStamp(d), periods: undefined, periods_raw: undefined, series: undefined });
+  const frame = (d) => canonical({ ...withoutStamp(d), periods: undefined, periods_raw: undefined, future_periods: undefined, series: undefined });
   if (frame(a) !== frame(b)) return false;
+  // The list of shaded periods grows with our window like the periods do, so it
+  // is compared only where both hold the period. Left in the frame, a trial of
+  // --end 2027 on 16 December 2026 called 117 unchanged files republished.
+  const both = new Set((a.periods ?? []).filter((p) => (b.periods ?? []).includes(p)));
+  const shaded = (d) => (d.future_periods ?? []).filter((p) => both.has(p)).sort().join();
+  if (shaded(a) !== shaded(b)) return false;
   const as = a.series ?? [];
   const bs = b.series ?? [];
   if (as.length !== bs.length) return false;

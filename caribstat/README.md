@@ -258,6 +258,14 @@ December 2026 whether or not those months exist yet, so a monthly table carries
 several entirely-null future columns; counting them would have the inventory
 claim coverage the data does not have.
 
+A dropped connection, a timeout or an HTTP 502, 503 or 504 is tried up to three
+times, 5 and then 20 seconds apart (`tools/retry.mjs`). A fault that survives
+them is a `FAIL` reading `network error after 3 attempts`, or the HTTP status.
+Nothing else is tried twice: a sentinel, a parse failure, a 419 or any other
+refusal is the source's answer. After two requests in a row use up their
+attempts on one host, that host gets one attempt each (`network error after 1
+attempt`) until it answers again. Reads and form posts are counted apart.
+
 The runner exits non-zero if any series fails its sentinel. **Do not pipe it
 through `tee` without `set -o pipefail`**, a pipeline reports the last stage's
 status, so failures vanish. That happened on the first annual sweep: exit 0
