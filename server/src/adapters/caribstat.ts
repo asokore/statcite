@@ -105,7 +105,8 @@ export interface CaribstatSeries {
   apiUrl: string;
   /** Set when the id named no row and the table has several. The caller got
    * the first row, and `selector` is the '#...' suffix that reproduces it. */
-  defaultRow?: { selector: string; rows: string[] };
+  /** `repeated` is how many rows carry the served row's label, when several do. */
+  defaultRow?: { selector: string; rows: string[]; repeated?: number };
   /** The canonical id without a row selector, built from the parsed parts. */
   canonicalBase: string;
   /** True when the id named a row. */
@@ -320,6 +321,47 @@ function rowList(labels: string[], format: (l: string) => string = (l) => l, sep
   return labels.length > ROW_LIST_LIMIT ? `${shown}${separator}... and ${labels.length - ROW_LIST_LIMIT} more` : shown;
 }
 
+/** The last period a row has a value for, or "" when it has none. */
+function lastValued(row: { observations: Observation[] }): string {
+  return row.observations.reduce((last, o) => (o.value != null && o.period > last ? o.period : last), "");
+}
+
+/** "1974-12 to 2001-12", the span a row has values for. */
+function rowSpan(row: { observations: Observation[] }): string {
+  const first = row.observations.find((o) => o.value != null)?.period;
+  return first ? `${first} to ${lastValued(row)}` : "no values";
+}
+
+/** Every row by the name that selects it. A repeated label carries its
+ * position, since the bare label is refused, and its span where `spans` asks. */
+export function rowNames(doc: CaribstatDoc, spans = false): string[] {
+  const total = new Map<string, number>();
+  for (const s of doc.series) total.set(s.label, (total.get(s.label) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return doc.series.map((s) => {
+    if (total.get(s.label) === 1) return s.label;
+    const n = (seen.get(s.label) ?? 0) + 1;
+    seen.set(s.label, n);
+    return `${s.label}[${n}]${spans ? ` (${rowSpan(s)})` : ""}`;
+  });
+}
+
+/** The row a table id with no selector serves: the first, unless that row is
+ * discontinued and another under the same label carries on. The Barbados
+ * inflation table opens with a base-year series ending in 2001 under the same
+ * label as the current one, and the bare id served it. Two calendar years apart
+ * is the test, because rows that share a label are often totals of different
+ * sections (six TOTAL rows in one Barbados table), and one of those publishing
+ * a month or two later must not change which series a bare id means. */
+function defaultRowIndex(doc: CaribstatDoc): number {
+  const endYear = (s: { observations: Observation[] }) => Number(lastValued(s).slice(0, 4));
+  let best = 0;
+  doc.series.forEach((s, i) => {
+    if (s.label === doc.series[0].label && lastValued(s) > lastValued(doc.series[best])) best = i;
+  });
+  return endYear(doc.series[best]) - endYear(doc.series[0]) >= 2 ? best : 0;
+}
+
 /** Pick a row by label. Exact match first, then a case-insensitive prefix — a
  * prefix match must be UNIQUE, because silently picking the first of several
  * "Public Sector …" rows would serve a different series than the caller asked
@@ -332,7 +374,11 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
       no_published_data: true,
     });
   }
-  if (!want) return doc.series[0];
+  if (!want) {
+    const i = defaultRowIndex(doc);
+    const same = doc.series.filter((s) => s.label === doc.series[i].label);
+    return withOccurrence(doc.series[i], same.indexOf(doc.series[i]) + 1, same.length);
+  }
 
   // An occurrence selector, "Domestic[2]", picks the Nth row carrying a
   // repeated label. It exists because ECCB tables legitimately repeat a label
@@ -346,7 +392,9 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
   // response can be pasted straight back in.
   // Parsed from the end rather than with a lazy leading group, whose
   // backtracking was quadratic on a long selector.
-  const trimmed = want.trim();
+  // The row lists print a span after the position, "Domestic[2] (2001 to 2022)",
+  // and that text pastes back too.
+  const trimmed = want.trim().replace(/(\[\d+\]) \([^()]{1,40}\)$/, "$1");
   const occ = /\[(\d+)(?:\s+of\s+\d+)?\]$/i.exec(trimmed);
   const wantLabel = occ ? trimmed.slice(0, occ.index).trim() : want;
   const matches = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
@@ -371,7 +419,7 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
     throw new ToolError(
       `Row selector '${wantLabel}' matches ${matches.length} different rows in ${docRef(doc)}/${doc.country.iso3}, ` +
         `which the source repeats under different headings. They are distinct series: ` +
-        matches.map((m, i) => `[${i + 1}] first value ${first(m)}`).join(", ") +
+        matches.map((m, i) => `[${i + 1}] ${rowSpan(m)}, first value ${first(m)}`).join(", ") +
         `. Select one with '${wantLabel}[1]' … '${wantLabel}[${matches.length}]'.`,
       {
         table: docRef(doc),
@@ -400,8 +448,8 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
   throw new ToolError(
     near.length
       ? `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}, but ${near.length} row(s) contain those words: ${rowList(near)}. Use the exact label.`
-      : `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}. Available rows: ${rowList(doc.series.map((s) => s.label))}`,
-    { table: docRef(doc), country: doc.country.iso3, available_rows: doc.series.map((s) => s.label) },
+      : `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}. Available rows: ${rowList(rowNames(doc, true))}`,
+    { table: docRef(doc), country: doc.country.iso3, available_rows: rowNames(doc) },
   );
 }
 
@@ -470,8 +518,9 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
   // it is the Food index rather than inflation.
   let defaultRow: CaribstatSeries["defaultRow"];
   if (!parsed.row && doc.series.length > 1) {
-    const same = doc.series.filter((s) => s.label === row.label).length;
-    defaultRow = { selector: same > 1 ? `${row.label}[1]` : row.label, rows: doc.series.map((s) => s.label) };
+    const i = defaultRowIndex(doc);
+    const repeated = doc.series.filter((s) => s.label === doc.series[i].label).length;
+    defaultRow = { selector: rowNames(doc)[i], rows: rowNames(doc, true), ...(i > 0 ? { repeated } : {}) };
   }
   return {
     doc,
@@ -488,7 +537,7 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
 
 /** Provider homepages from the licence ledger, used when a document's own
  * source link is not https. A citation keeps a checkable link either way. */
-const PROVIDER_HOME: Record<string, string> = {
+export const PROVIDER_HOME: Record<string, string> = {
   eccb: "https://www.eccb-centralbank.org",
   cbb: "https://www.centralbank.org.bb",
 };
@@ -964,6 +1013,8 @@ export function eccbGeographyIn(query: string): string | undefined {
 /** Score a catalogue entry against a free-text query. */
 export function searchCaribstat(query: string, limit = 4): Array<{
   entry: CaribstatTable; iso3?: string; id: string; why: string;
+  /** False when only the geography matched and no topic did. */
+  topical: boolean;
 }> {
   const q = query.toLowerCase().trim();
   if (!q) return [];
@@ -1027,7 +1078,7 @@ export function searchCaribstat(query: string, limit = 4): Array<{
     });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, limit)
-    .map(({ entry, iso3, id, why }) => ({ entry, iso3, id, why }));
+    .map(({ entry, iso3, id, why, score }) => ({ entry, iso3, id, why, topical: score > 1 }));
 }
 
 /**

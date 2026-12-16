@@ -64,7 +64,7 @@
 </ul>
 <h2>Third parties</h2>
 <p>Requests are served by Cloudflare (hosting/CDN), whose own <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a> applies at the network level. Cloudflare creates and retains its own network-level operational logs, which can include IP addresses, under its own policy. We do not export or store those logs. What we read from Cloudflare is the aggregated analytics described above. Data queries are forwarded to official statistical APIs without any information about you attached, so the upstream request contains only the series being requested. The full set of hosts this service contacts: the World Bank (api.worldbank.org), the IMF DataMapper (www.imf.org), the IMF SDMX API (api.imf.org), the BIS (stats.bis.org), the ECB Data Portal (data-api.ecb.europa.eu), Frankfurter (api.frankfurter.dev, ECB reference rates), DBnomics (api.db.nomics.world) and GitHub Pages (asokore.github.io, which hosts the collected Eastern Caribbean Central Bank and Central Bank of Barbados tables). FRED is not queried: it is permanently disabled on this deployment (see the <a href="/docs">documentation</a> §8).</p>
-<p>Two further hosts are contacted by your browser rather than by the service: static.cloudflareinsights.com serves the analytics script, and cloudflareinsights.com receives the page-view count.</p>
+<p>Your browser contacts one further host, static.cloudflareinsights.com, which serves Cloudflare's analytics script. The page-view count goes to Cloudflare through this site's own address, statcite.com/cdn-cgi/rum. Cloudflare can instead receive it at cloudflareinsights.com.</p>
 <h2>Email</h2>
 <p>If you email hello@statcite.com we keep the correspondence to answer you, nothing more.</p>
 <h2>Changes</h2>

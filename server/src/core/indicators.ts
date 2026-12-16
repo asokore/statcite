@@ -235,7 +235,7 @@ export const INDICATORS: IndicatorDef[] = [
       provider: "ECB",
       flow: "HICP",
       key: "M.U2.N.000000.4D0.ANR",
-      sourceUrl: "https://data.ecb.europa.eu/data/datasets/ICP",
+      sourceUrl: "https://data.ecb.europa.eu/data/datasets/HICP/HICP.M.U2.N.000000.4D0.ANR",
     },
     synonyms: ["hicp", "euro area inflation", "eurozone inflation", "harmonised inflation"],
     notes: "Monthly euro-area harmonised inflation from the ECB's current HICP dataflow. Euro-area aggregate only (request with country=\"euro area\"); for national annual CPI use inflation_cpi.",

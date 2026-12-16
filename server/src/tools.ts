@@ -11,6 +11,8 @@ import { verifyStat, type VerifyResult } from "./core/verify.ts";
 import { SOURCES } from "./core/sources.ts";
 import { resolveCountry } from "./core/countries.ts";
 import { INDICATORS, searchIndicatorDefs } from "./core/indicators.ts";
+import { ECCU_ISO3, eccbRelated } from "./core/eccb-related.ts";
+import { CARIBSTAT_ENABLED, PROVIDER_HOME, searchCaribstat } from "./adapters/caribstat.ts";
 import { parseTransform } from "./core/transforms.ts";
 import { UpstreamError, ShapeError } from "./core/upstream.ts";
 import { recordUsage, indicatorLabel, countryLabel, verdictLabel, type Outcome, seriesIdCountry } from "./core/analytics.ts";
@@ -740,11 +742,24 @@ export const TOOLS: ToolDef[] = [
       const euroArea = resolveCountry("EMU");
       const matches = searchIndicatorDefs(query, 14).filter((m) => !isDisabledDef(m.def)).slice(0, 6);
       const results: Array<{ id: string; title: string; url: string }> = [];
+      const add = (r: { id: string; title: string; url: string }) => {
+        if (!results.some((x) => x.id === r.id)) results.push(r);
+      };
+      // Neither the World Bank nor the WEO covers Anguilla or Montserrat. Of the
+      // registry only the Fiscal Monitor keys answer for them (all 48 keys
+      // checked live 2026-12-16), so the rest become the central bank's own
+      // series where there is one and are left out where there is none.
+      const eccbOnly = country !== null && ["AIA", "MSR"].includes(country.iso3);
       for (const m of matches) {
+        if (eccbOnly && !isFixedGeographyDef(m.def) && m.def.datamapper?.[1] !== "FM") {
+          const s = CARIBSTAT_ENABLED ? eccbRelated(m.def.key, country!.iso3)?.series[0] : undefined;
+          if (s) add({ id: s.id, title: `${s.label}, ${country!.name}`, url: PROVIDER_HOME.eccb });
+          continue;
+        }
         const geo = isFixedGeographyDef(m.def) ? euroArea : country;
         const iso = geo?.iso3 ?? "WLD";
         const cname = geo?.name ?? "World";
-        results.push({
+        add({
           id: `indicator/${m.def.key}/${iso}`,
           title: `${m.def.label}, ${cname}`,
           // Only link data.worldbank.org when WB is actually the primary source;
@@ -753,6 +768,18 @@ export const TOOLS: ToolDef[] = [
           url: wbIsPrimarySource(m.def)
             ? `https://data.worldbank.org/indicator/${m.def.wb}?locations=${iso}`
             : `${ctx.baseUrl}/docs#indicators`,
+        });
+      }
+      // The Caribbean central banks, for an economy they publish on and a topic
+      // the query names. The row is part of the id, so fetch never has to guess.
+      const caribbean = CARIBSTAT_ENABLED && country !== null && (country.iso3 === "BRB" || ECCU_ISO3.has(country.iso3))
+        ? searchCaribstat(query, 8).filter((h) => h.topical && (h.iso3 ?? "BRB") === country!.iso3).slice(0, 2)
+        : [];
+      for (const h of caribbean) {
+        add({
+          id: `${h.id}#${h.entry.sampleRow}`,
+          title: `${h.entry.title}: ${h.entry.sampleRow}, ${country!.name} (${h.entry.provider})`,
+          url: PROVIDER_HOME[h.entry.provider.toLowerCase()],
         });
       }
       if (results.length === 0) {
@@ -801,10 +828,11 @@ export const TOOLS: ToolDef[] = [
         };
       }
       const m = id.match(/^indicator\/([a-z0-9_]+)\/([A-Za-z0-9]{2,3})$/);
-      if (!m) {
-        throw new ToolError("Unrecognized id. Expected 'indicator/<key>/<ISO3>' from a prior search call.", { id });
+      const caribbean = /^caribstat\//i.test(id);
+      if (!m && !caribbean) {
+        throw new ToolError("Unrecognized id. Expected an id from a prior search call: 'indicator/<key>/<ISO3>', or one starting 'caribstat/'.", { id });
       }
-      const result = await getIndicator(ctx, m[1], m[2], { limit: 15 });
+      const result = m ? await getIndicator(ctx, m[1], m[2], { limit: 15 }) : await getSeries(ctx, id, { limit: 15 });
       // Honest absence is expressed everywhere else in this service as a typed
       // field with an explanation. In this one text blob it was a bare middot
       // with no legend, so a missing value was indistinguishable from a
@@ -847,6 +875,9 @@ function describeCall(name: string, args: Json, result?: unknown): { indicator?:
     if (m) {
       indicatorRaw = m[1];
       if (typeof countryRaw !== "string") countryRaw = m[2].toUpperCase();
+    } else if (/^caribstat\//i.test(a.id)) {
+      indicatorRaw = a.id;
+      if (typeof countryRaw !== "string") countryRaw = seriesIdCountry(a.id);
     }
   }
   return {

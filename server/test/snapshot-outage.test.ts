@@ -65,8 +65,8 @@ function stub(plan: Plan, iso3 = "GRD", name = "Grenada") {
       // failure, so a lazier stub would have made this control assert the
       // opposite of what it claims to.
       if (isDataMapperMetadataUrl(url)) return new Response(STANDARD_DM_METADATA, { status: 200, headers: h });
-      if (isDataMapperValuesUrl(url, DM_CODES.govt_debt_gdp)) {
-        return new Response(dmValuesBody(DM_CODES.govt_debt_gdp, {}), { status: 200, headers: h });
+      for (const code of [DM_CODES.govt_debt_gdp, DM_CODES.gdp_growth, DM_CODES.current_account_gdp]) {
+        if (isDataMapperValuesUrl(url, code)) return new Response(dmValuesBody(code, {}), { status: 200, headers: h });
       }
       if (/db\.nomics\.world/.test(url)) return new Response(DBN_EMPTY, { status: 200, headers: h });
       return new Response(WB_EMPTY, { status: 200, headers: h });
@@ -179,8 +179,9 @@ test("CONTROL: a definitive World Bank refusal is coverage, not an outage", asyn
   // tell them apart. A 404 is the source saying it does not cover this economy,
   // which is the honest-absence claim this service is built on, so it must keep
   // the coverage note, carry no sources_unavailable, and stay cacheable.
-  stub({ wb: "refused", caribstat: "doc" }, "AIA", "Anguilla");
-  const { res, body } = await snapshot("AIA");
+  // Grenada, because Anguilla and Montserrat are never asked of the World Bank.
+  stub({ wb: "refused", caribstat: "doc" });
+  const { res, body } = await snapshot("GRD");
   assert.equal(res.status, 200, JSON.stringify(body).slice(0, 200));
   assert.equal(body.sources_unavailable, undefined, "a source that answered is not unavailable");
   assert.match(
@@ -192,12 +193,34 @@ test("CONTROL: a definitive World Bank refusal is coverage, not an outage", asyn
   assert.match(res.headers.get("cache-control") ?? "", /max-age=3600/, "a complete answer stays cacheable");
 });
 
+test("a World Bank outage changes nothing for an economy it does not cover", async () => {
+  // Anguilla and Montserrat are never World Bank economies, so telling a caller
+  // to retry for a fuller snapshot was false, and the ladder cost 25 seconds.
+  for (const [iso3, name] of [["AIA", "Anguilla"], ["MSR", "Montserrat"]]) {
+    stub({ wb: "down", caribstat: "doc" }, iso3, name);
+    const inner = globalThis.fetch;
+    const asked: string[] = [];
+    globalThis.fetch = (async (i: RequestInfo | URL, o?: RequestInit) => {
+      asked.push(i instanceof Request ? i.url : String(i));
+      return inner(i, o);
+    }) as typeof fetch;
+    const { res, body } = await snapshot(iso3);
+    assert.equal(res.status, 200, JSON.stringify(body).slice(0, 200));
+    assert.equal(asked.filter((u) => u.includes("api.worldbank.org")).length, 0, "the World Bank must not be asked");
+    assert.equal(asked.filter((u) => u.includes("NGDP_RPCH") || u.includes("BCA_NGDPD")).length, 0, "nor the IMF for growth or the current account");
+    assert.equal(body.sources_unavailable, undefined);
+    assert.match(body.notes.join(" "), /publishes none of its headline indicators/);
+    assert.doesNotMatch(body.notes.join(" "), /could not be reached/);
+    assert.match(res.headers.get("cache-control") ?? "", /max-age=3600/);
+  }
+});
+
 test("a snapshot shortened by an outage is not left in shared caches", async () => {
   // The other half of the same rule: an ECCU-only snapshot served while the
   // World Bank is down looks identical to the one above, and an hour in a shared
   // cache would keep serving it after the source is back.
-  stub({ wb: "down", caribstat: "doc" }, "AIA", "Anguilla");
-  const { res, body } = await snapshot("AIA");
+  stub({ wb: "down", caribstat: "doc" });
+  const { res, body } = await snapshot("GRD");
   assert.equal(res.status, 200, JSON.stringify(body).slice(0, 200));
   assert.ok(Array.isArray(body.sources_unavailable) && body.sources_unavailable.length > 0);
   assert.match(res.headers.get("cache-control") ?? "", /no-store/);

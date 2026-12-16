@@ -17,6 +17,7 @@ import { isTransientUpstreamError, NoSeriesForKeyError, UpstreamError, hostState
 import { eccbRelated } from "./eccb-related.ts";
 export { expectedWeoEdition } from "./weo-calendar.ts";
 import { expectedWeoEdition } from "./weo-calendar.ts";
+import { imfYearBasisNote } from "./imf-year-basis.ts";
 import { quoteInput } from "./text.ts";
 import { withLimitations, STALE_YEARS } from "./limitations.ts";
 
@@ -70,6 +71,13 @@ export function requireCountry(input: string): Country {
   return c;
 }
 
+/** The period a "latest" reader would quote: the last value that is not marked
+ * as a projection, else the last value. */
+function lastOutturnPeriod(obs: Observation[]): string | undefined {
+  const nonNull = obs.filter((o) => o.value != null);
+  return (nonNull.filter((o) => !/projection/i.test(o.note ?? "")).at(-1) ?? nonNull.at(-1))?.period;
+}
+
 function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
   const windowed = filterPeriodRange(result.observations, opts.start, opts.end);
   let obs = windowed;
@@ -108,6 +116,8 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
   while (a < b && obs[a].value == null) a++;
   while (b > a && obs[b - 1].value == null) b--;
   obs = obs.slice(a, b);
+  const yearBasis = imfYearBasisNote(result.series_id, result.country, lastOutturnPeriod(obs));
+  if (yearBasis) result.notes.push(yearBasis);
   if (opts.limit === 1) {
     // "Latest" semantics: prefer the most recent published outturn over a
     // projection (e.g. IMF WEO forward years); fall back to any latest value.
@@ -316,7 +326,12 @@ function crossEditionMismatchNote(
   return `The IMF's ${refKind} database is currently at a different edition (${other.source}) than this series' edition (${thisEdition.label}). Fiscal indicators drawn from the two databases (e.g. revenue/expenditure vs. debt/balance) may temporarily reflect different releases.`;
 }
 
-async function indicatorFromDataMapper(ctx: Ctx, def: IndicatorDef, country: Country, opts: SeriesOpts): Promise<SeriesResult> {
+/** Said wherever an IMF group figure is served under a name the World Bank also uses. */
+export function imfGroupNote(country: Country): string {
+  return `This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`;
+}
+
+export async function indicatorFromDataMapper(ctx: Ctx, def: IndicatorDef, country: Country, opts: SeriesOpts): Promise<SeriesResult> {
   const [code, dataset] = def.datamapper!;
   const now = ctx.now ? ctx.now() : new Date();
   const s = await fetchDataMapperSeries(ctx, code, dataset, country.iso3, now);
@@ -324,6 +339,7 @@ async function indicatorFromDataMapper(ctx: Ctx, def: IndicatorDef, country: Cou
   const kind = dataset === "FM" ? "IMF Fiscal Monitor" : "IMF WEO";
 
   const notes: string[] = def.notes ? [def.notes] : [];
+  if (country.aggregate) notes.push(imfGroupNote(country));
 
   let editionLabel: string;
   if (s.edition?.year && s.edition?.month) {
@@ -526,7 +542,9 @@ function buildSourceAttempts(
     if (def.datamapper) {
       attempts.push({ label: "IMF DataMapper API", run: () => indicatorFromDataMapper(ctx, def, country, opts) });
     }
-    if (def.dbnomics) {
+    // DBnomics's WEO dataset holds no groups. Asking anyway meant a throttled
+    // DBnomics turned "the IMF publishes no World figure" into "retry later".
+    if (def.dbnomics && !country.aggregate) {
       attempts.push({ label: "IMF WEO (via DBnomics)", run: () => indicatorFromDbnomics(ctx, def, country, opts) });
     }
   };
@@ -811,10 +829,15 @@ async function getIndicatorCore(ctx: Ctx, key: string, countryInput: string, opt
     : windowMiss
       ? (windowMiss.gap_in_published_range ? "data_gap" : "out_of_range")
       : (statedCode ?? "upstream_unavailable");
+  const related = anyErrorWasTransient && CARIBSTAT_ENABLED ? eccbRelated(def.key, country.iso3) : undefined;
   throw new ToolError(
-    `Could not retrieve '${def.key}' for ${country.name}: ${errors.map(cleanReason).join(" | ")}`,
+    `Could not retrieve '${def.key}' for ${country.name}: ${errors.map(cleanReason).join(" | ")}` +
+      (related
+        ? `. The Eastern Caribbean Central Bank publishes a related series on its own definition: ${related.series.map((s) => `'${s.id}'`).join(" and ")}. ${related.definition}`
+        : ""),
     {
       ...(anyErrorWasTransient ? {} : (windowMiss ?? {})),
+      ...(related ? { related_series: related.series, definition_note: related.definition } : {}),
       indicator: def.key,
       country: country.iso3,
       sources: tried.map((t, i) => ({
@@ -926,6 +949,7 @@ export async function getIndicatorAtEdition(
   // the reported one, since DBnomics covers far more editions.
   const imfVintage = IMF_VINTAGE_FLOWS[edition];
   let imfAnswer = "";
+  let imfUnreachable = false;
   if (imfVintage) {
     try {
       return await indicatorFromImfVintage(ctx, def, country, edition, imfVintage, codeTemplate, opts);
@@ -935,6 +959,8 @@ export async function getIndicatorAtEdition(
       // then not the whole story.
       if (e instanceof NoSeriesForKeyError) {
         imfAnswer = `The IMF's own ${edition} dataflow answered and holds no series for ${country.name} on this indicator, so that edition may not cover it. `;
+      } else {
+        imfUnreachable = isTransientUpstreamError(e);
       }
     }
   }
@@ -948,7 +974,9 @@ export async function getIndicatorAtEdition(
       `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}. ${imfAnswer}DBnomics: ${/[.!?]$/.test(msg) ? msg : `${msg}.`} ` +
         `DBnomics's dated WEO editions have been confirmed to exist back to 2008-04 (2011-10 is not loadable there). A date far outside that range, or a future date past the current edition, may not have a matching edition ingested.`,
       { indicator: def.key, country: country.iso3, edition },
-      isTransientUpstreamError(e) ? "upstream_unavailable" : undefined,
+      // DBnomics not holding an edition says nothing while the IMF, which
+      // does, could not be reached.
+      imfUnreachable || isTransientUpstreamError(e) ? "upstream_unavailable" : undefined,
     );
   }
 }
@@ -1038,6 +1066,18 @@ export function olderSubjectCodeDetail(codeTemplate: string, edition: string): s
   return `${filed} StatCite does not map an older subject code, because it is a different series code, so WEO:${edition} is listed without a value. This is not a claim that the edition lacks the figure.`;
 }
 
+/** The WEO edition a served IMF figure came from ("2026-10"), read from the
+ * IMF's own edition label or the DBnomics dataset code. Undefined for any other
+ * source, for the Fiscal Monitor, which is another IMF database released in the
+ * same months, and for an interim Update, which is not an edition here. */
+export function servedWeoEdition(result: SeriesResult): string | undefined {
+  const dated = /^dbnomics\/IMF\/WEO:(\d{4}-(?:04|10))\//.exec(result.series_id);
+  if (dated) return dated[1];
+  if (!result.series_id.startsWith("imf/") || /^Fiscal Monitor/i.test(result.citation.dataset)) return undefined;
+  const ed = parseEditionLabel(result.citation.dataset);
+  return ed && (ed.month === 4 || ed.month === 10) ? `${ed.year}-${String(ed.month).padStart(2, "0")}` : undefined;
+}
+
 /** The human label and citation for one IMF dated-vintage series. Shared by
  * the as_of path below and the lab revision records, so the two can never
  * describe the same IMF series differently. */
@@ -1101,7 +1141,7 @@ async function indicatorFromImfVintage(
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true, hostState: hostStateOf(ctx) });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
@@ -1124,9 +1164,7 @@ async function indicatorFromImfVintage(
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
         ...(projNote ? [projNote] : []),
         ...(latestActualNote ? [latestActualNote] : []),
-        ...(country.aggregate
-          ? [`This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`]
-          : []),
+        ...(country.aggregate ? [imfGroupNote(country)] : []),
       ],
     },
     opts,
@@ -1337,7 +1375,10 @@ async function getSeriesCore(
     if (c.defaultRow) {
       const shown = c.defaultRow.rows.slice(0, 12);
       caribNotes.push(
-        `No row was named, so this is the table's first row, '${c.label}'. The table has ${c.defaultRow.rows.length} rows: ` +
+        (c.defaultRow.repeated
+          ? `No row was named, so this is '${c.defaultRow.selector}', the most recent of the ${c.defaultRow.repeated} rows the source gives that label. `
+          : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) +
+          `The table has ${c.defaultRow.rows.length} rows: ` +
           shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") +
           `. Add '#Row Label' to the series id to choose one.`,
       );
@@ -1709,6 +1750,8 @@ export interface CompareSourcesResult {
     citation?: Citation;
     note?: string;
     error?: string;
+    /** The source answered and publishes nothing here, so this is not an outage. */
+    no_published_data?: boolean;
     /** A related series on a different definition, shown for context and not
      * counted in the comparison spread. */
     excluded_from_comparison?: boolean;
@@ -1740,7 +1783,17 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
     );
   }
   const country = requireCountry(countryInput);
-  const year = period ? parseInt(period.slice(0, 4), 10) : undefined;
+  // An unreadable period used to be dropped, so "FY2023" was answered with the
+  // latest shared year and nothing said so.
+  // "2023-24" was read as 2023, which for Barbados is the year before it. A
+  // month, a date and a quarter still name one calendar year, except that
+  // "2010-11" is far likelier to be a fiscal year than November 2010 here.
+  const fy = /^(\d{4})-(\d{2})$/.exec(period?.trim() ?? "");
+  const isFiscalYear = fy !== null && Number(fy[2]) === (Number(fy[1]) + 1) % 100;
+  if (period && (isFiscalYear || !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-\d{2})?|-?Q[1-4])?$/i.test(period.trim()))) {
+    throw new ToolError(`Period must be one year, e.g. '2023'. Got '${quoteInput(period)}'. For a fiscal year, give the single year the source files it under.`, { period: quoteInput(period) }, "invalid_parameter");
+  }
+  const year = period ? parseInt(period.trim().slice(0, 4), 10) : undefined;
   // Window the fetch around the requested year (some cushion for latest-common
   // resolution); default window pulls recent history only.
   // With no period given, a 12-observation tail is too narrow to find a shared
@@ -1761,7 +1814,8 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
   const results: CompareSourcesResult["results"] = settled.map((s, i) => {
     if (s.status === "rejected") {
       const msg = s.reason instanceof Error ? s.reason.message : String(s.reason);
-      return { source: attempts[i].label, ok: false, error: msg };
+      const absent = s.reason instanceof ToolError && s.reason.details?.no_published_data === true;
+      return { source: attempts[i].label, ok: false, error: msg, ...(absent ? { no_published_data: true } : {}) };
     }
     const r = s.value;
     const valued = r.observations.filter((o) => o.value != null);
@@ -1850,11 +1904,34 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
     // partially corroborated, when in fact nothing was returned at all.
     const responded = results.filter((r) => r.ok).length;
     if (responded === 1) {
-      notes.push("Only one source responded, so no cross-source comparison is possible right now. The per-source error fields say why.");
+      notes.push(
+        results.length === 1
+          ? "StatCite has one source for this indicator and economy, so there is nothing to compare it with."
+          : "Only one source responded, so no cross-source comparison is possible right now. The per-source error fields say why.",
+      );
     } else if (responded === 0) {
       notes.push("No source returned a value for this indicator and country, so nothing here is corroborated. The per-source error fields say why.");
     }
   }
+
+  // Two rows can both be the WEO, read through the IMF and through DBnomics.
+  // They are one source, and when the editions differ the gap is a revision.
+  const weo = settled.flatMap((s, i) => {
+    const edition = s.status === "fulfilled" ? servedWeoEdition(s.value) : undefined;
+    return edition ? [{ source: results[i].source, edition }] : [];
+  });
+  if (weo.length > 1) {
+    const editions = new Set(weo.map((w) => w.edition));
+    notes.push(
+      `${weo.map((w) => `${w.source} is WEO ${w.edition}`).join(", ")}. Both are the IMF's World Economic Outlook, so ` +
+        (editions.size > 1 ? "a gap between them is the IMF's own revision and neither confirms the other." : "their agreement is not a second confirmation."),
+    );
+  }
+  // What each source says about its own figure: a fiscal-year basis, a group
+  // definition, a projection boundary.
+  settled.forEach((s, i) => {
+    if (s.status === "fulfilled") for (const n of s.value.notes) notes.push(`${results[i].source}: ${n}`);
+  });
 
   // ECCU members: the Eastern Caribbean Central Bank publishes its own debt
   // and inflation series. For Anguilla and Montserrat they are the only

@@ -176,7 +176,7 @@ export async function fetchSdmxSeries(
   provider: SdmxProvider,
   flow: string,
   key: string,
-  opts: { lastN?: number; now?: Date; ttlSeconds?: number; attributes?: boolean } = {},
+  opts: { lastN?: number; now?: Date; ttlSeconds?: number; attributes?: boolean; hostState?: Map<string, number> } = {},
 ): Promise<SdmxSeries> {
   const lastN = opts.lastN ?? 60;
   const withAttributes = provider === "IMF" && opts.attributes === true;
@@ -184,6 +184,7 @@ export async function fetchSdmxSeries(
   const body = await fetchJson(apiUrl, {
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8000,
+    ...(opts.hostState ? { hostState: opts.hostState } : {}),
     // BIS content-negotiates SDMX-JSON ONLY via this vendor media type; with a
     // plain application/json Accept it returns XML with a 200. The URL also
     // carries ?format=sdmx-json, which works but is absent from the published

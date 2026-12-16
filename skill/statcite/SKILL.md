@@ -17,7 +17,7 @@ If the StatCite MCP connector is installed, prefer its tools (`get_indicator`, `
 https://statcite.com/v1/indicator/{key}?country={ISO3}&latest_only=true
 https://statcite.com/v1/verify?indicator={key}&country={ISO3}&period={YYYY}&value={claimed}
 https://statcite.com/v1/snapshot/{country}
-https://statcite.com/v1/inflation?amount=100&from_year=1995&to_year=2025&country=USA
+https://statcite.com/v1/inflation?amount=100&from_year=1995&to_year=2024&country=USA
 https://statcite.com/v1/fx?amount=100&from=USD&to=BBD&date=2024
 https://statcite.com/v1/compare?indicator={key}&country={ISO3}&period={YYYY}
 https://statcite.com/v1/search?q={topic}

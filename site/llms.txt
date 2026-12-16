@@ -6,7 +6,7 @@ Key facts: no API key, no auth, CORS open, read-only. MCP endpoint: https://stat
 
 Reuse terms. Two different things live here and they carry different rights.
 
-The **data** is not ours. Every figure belongs to the World Bank, IMF, ECB or BIS under their own licences, which each response names. Use it under those terms and attribute it to the publisher, not to StatCite.
+The **data** is not ours. Every figure belongs to its publisher (the World Bank, the IMF, the ECB, the BIS, the Eastern Caribbean Central Bank or the Central Bank of Barbados) under their own licences, which each response names. Use it under those terms and attribute it to the publisher, not to StatCite.
 
 The **service** is ours: the tool and endpoint design, the verification logic and the meaning of its verdicts, the citation format, the curated indicator registry, the source-precedence and fallback rules, the licence ledger, and the wording of these pages. Copyright the StatCite operator.
 

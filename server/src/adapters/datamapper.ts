@@ -32,11 +32,17 @@ const METADATA_TTL_SECONDS = 3600;
  * never as "this country has no data" — real payloads carry 212-229 keys. */
 const MIN_COUNTRY_KEYS = 150;
 
-/** DataMapper (and DBnomics-WEO) key a StatCite ISO3 must be translated to — both
- * services key these two economies differently than StatCite's resolver. */
+/** DataMapper key a StatCite code must be translated to. The three groups were
+ * read in the payloads and the /groups list on 2026-12-15 ("Euro area", "European
+ * Union", "World"), and each tracks the same-named group in the IMF's April 2026
+ * WEO edition. World Bank income groups and regions have no such match, so they
+ * are never mapped. */
 const COUNTRY_ALIASES: Record<string, string> = {
   PSE: "WBG", // West Bank and Gaza
   XKX: "UVK", // Kosovo
+  EMU: "EURO",
+  EUU: "EU",
+  WLD: "WEOWORLD",
 };
 
 const MONTHS: Record<string, number> = {

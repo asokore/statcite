@@ -369,6 +369,9 @@ function resolveCountry(input, opts = {}) {
   if (codeAllowed && /^[A-Z0-9]{2,3}$/.test(upper) && byCode.has(upper)) return byCode.get(upper);
   const n = norm(raw);
   if (byName.has(n)) return byName.get(n);
+  for (const alt of [norm(raw.replace(/&/g, " and ")), n.replace(/ and /g, " ")]) {
+    if (byName.has(alt)) return byName.get(alt);
+  }
   if (n.length >= 4) {
     const hits = NORM_NAMES.filter(({ n: cn }) => {
       if (cn.includes(n)) return true;
@@ -410,7 +413,8 @@ function suggestCountries(input, limit = 5) {
   if (!n) return [];
   const scored = NORM_NAMES.map(({ c, n: cn }) => {
     let score = 0;
-    if (cn.startsWith(n) || n.startsWith(cn)) score = 3;
+    if (n.length >= 5 && Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn)) score = 4;
+    else if (cn.startsWith(n) || n.startsWith(cn)) score = 3;
     else if (cn.includes(n) || n.includes(cn)) score = 2;
     else {
       const tokens = n.split(" ");
@@ -645,7 +649,7 @@ var INDICATORS = [
       provider: "ECB",
       flow: "HICP",
       key: "M.U2.N.000000.4D0.ANR",
-      sourceUrl: "https://data.ecb.europa.eu/data/datasets/ICP"
+      sourceUrl: "https://data.ecb.europa.eu/data/datasets/HICP/HICP.M.U2.N.000000.4D0.ANR"
     },
     synonyms: ["hicp", "euro area inflation", "eurozone inflation", "harmonised inflation"],
     notes: `Monthly euro-area harmonised inflation from the ECB's current HICP dataflow. Euro-area aggregate only (request with country="euro area"); for national annual CPI use inflation_cpi.`
@@ -1258,6 +1262,15 @@ function isTransientUpstreamError(e) {
 
 // ../server/src/adapters/worldbank.ts
 var BASE = "https://api.worldbank.org/v2";
+var NOT_WB_ECONOMIES = /* @__PURE__ */ new Set(["AIA", "MSR"]);
+function notPublishedError(apiUrl, countryCode, indicatorId) {
+  const err = new ToolError(
+    `The World Bank does not publish indicator ${indicatorId ?? "(unknown)"} for '${countryCode ?? "(unknown)"}'. This is a coverage fact at the source, not a lookup failure, some economies (e.g. Anguilla, Montserrat) are not World Bank reporting economies at all.`,
+    { api_url: apiUrl, no_published_data: true, country: countryCode, indicator: indicatorId }
+  );
+  err.wbParameterRefusal = true;
+  return err;
+}
 function parseEnvelope(data, apiUrl, ctx = {}) {
   if (!Array.isArray(data)) throw new ToolError("World Bank API returned an unexpected payload", { api_url: apiUrl });
   const first = data[0];
@@ -1271,12 +1284,7 @@ function parseEnvelope(data, apiUrl, ctx = {}) {
           { api_url: apiUrl, country: ctx.countryCode, unknown_country: true }
         );
       }
-      const err = new ToolError(
-        `The World Bank does not publish indicator ${ctx.indicatorId ?? "(unknown)"} for '${ctx.countryCode ?? "(unknown)"}'. This is a coverage fact at the source, not a lookup failure, some economies (e.g. Anguilla, Montserrat) are not World Bank reporting economies at all.`,
-        { api_url: apiUrl, no_published_data: true, country: ctx.countryCode, indicator: ctx.indicatorId }
-      );
-      err.wbParameterRefusal = true;
-      throw err;
+      throw notPublishedError(apiUrl, ctx.countryCode, ctx.indicatorId);
     }
     throw new ToolError(`World Bank API error, ${text}`, { api_url: apiUrl });
   }
@@ -1297,9 +1305,11 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
   const params = new URLSearchParams({ format: "json", per_page: String(opts.perPage ?? 1e3) });
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
   let parsed;
+  const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
+  const data = known ? void 0 : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
   try {
+    if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
   } catch (e) {
     if (opts.checkIndicatorOnRefusal && e.wbParameterRefusal) {
@@ -1334,6 +1344,7 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
   };
 }
 async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
+  if (NOT_WB_ECONOMIES.has(countryCode.toUpperCase())) return /* @__PURE__ */ new Map();
   const params = new URLSearchParams({ format: "json", source: "2", per_page: "2000" });
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");
@@ -1462,8 +1473,9 @@ function previousWeoEdition(edition) {
   if (!m) throw new Error(`not a WEO edition: '${edition}'`);
   return m[2] === "10" ? `${m[1]}-04` : `${parseInt(m[1], 10) - 1}-10`;
 }
-function nextExpectedWeoEditionLabel(now = /* @__PURE__ */ new Date()) {
-  const cur = expectedWeoEdition(now);
+function nextExpectedWeoEditionLabel(now = /* @__PURE__ */ new Date(), served) {
+  const expected = expectedWeoEdition(now);
+  const cur = served && served > expected ? served : expected;
   const m = cur.match(/^(\d{4})-(04|10)$/);
   return m[2] === "10" ? `April ${parseInt(m[1], 10) + 1}` : `October ${m[1]}`;
 }
@@ -1478,8 +1490,11 @@ var MIN_COUNTRY_KEYS = 150;
 var COUNTRY_ALIASES = {
   PSE: "WBG",
   // West Bank and Gaza
-  XKX: "UVK"
+  XKX: "UVK",
   // Kosovo
+  EMU: "EURO",
+  EUU: "EU",
+  WLD: "WEOWORLD"
 };
 var MONTHS = {
   january: 1,
@@ -1965,6 +1980,7 @@ async function fetchSdmxSeries(provider, flow, key, opts = {}) {
   const body = await fetchJson(apiUrl, {
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8e3,
+    ...opts.hostState ? { hostState: opts.hostState } : {},
     // BIS content-negotiates SDMX-JSON ONLY via this vendor media type; with a
     // plain application/json Accept it returns XML with a 200. The URL also
     // carries ?format=sdmx-json, which works but is absent from the published
@@ -2141,6 +2157,32 @@ function rowList(labels, format = (l) => l, separator = " | ") {
   const shown = labels.slice(0, ROW_LIST_LIMIT).map(format).join(separator);
   return labels.length > ROW_LIST_LIMIT ? `${shown}${separator}... and ${labels.length - ROW_LIST_LIMIT} more` : shown;
 }
+function lastValued(row) {
+  return row.observations.reduce((last, o) => o.value != null && o.period > last ? o.period : last, "");
+}
+function rowSpan(row) {
+  const first = row.observations.find((o) => o.value != null)?.period;
+  return first ? `${first} to ${lastValued(row)}` : "no values";
+}
+function rowNames(doc, spans = false) {
+  const total = /* @__PURE__ */ new Map();
+  for (const s of doc.series) total.set(s.label, (total.get(s.label) ?? 0) + 1);
+  const seen = /* @__PURE__ */ new Map();
+  return doc.series.map((s) => {
+    if (total.get(s.label) === 1) return s.label;
+    const n = (seen.get(s.label) ?? 0) + 1;
+    seen.set(s.label, n);
+    return `${s.label}[${n}]${spans ? ` (${rowSpan(s)})` : ""}`;
+  });
+}
+function defaultRowIndex(doc) {
+  const endYear = (s) => Number(lastValued(s).slice(0, 4));
+  let best = 0;
+  doc.series.forEach((s, i) => {
+    if (s.label === doc.series[0].label && lastValued(s) > lastValued(doc.series[best])) best = i;
+  });
+  return endYear(doc.series[best]) - endYear(doc.series[0]) >= 2 ? best : 0;
+}
 function selectRow(doc, want) {
   if (!doc.series?.length) {
     throw new ToolError(`caribstat document for ${docRef(doc)}/${doc.country.iso3} contains no series rows.`, {
@@ -2149,8 +2191,12 @@ function selectRow(doc, want) {
       no_published_data: true
     });
   }
-  if (!want) return doc.series[0];
-  const trimmed = want.trim();
+  if (!want) {
+    const i = defaultRowIndex(doc);
+    const same = doc.series.filter((s) => s.label === doc.series[i].label);
+    return withOccurrence(doc.series[i], same.indexOf(doc.series[i]) + 1, same.length);
+  }
+  const trimmed = want.trim().replace(/(\[\d+\]) \([^()]{1,40}\)$/, "$1");
   const occ = /\[(\d+)(?:\s+of\s+\d+)?\]$/i.exec(trimmed);
   const wantLabel = occ ? trimmed.slice(0, occ.index).trim() : want;
   const matches = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
@@ -2165,7 +2211,7 @@ function selectRow(doc, want) {
   if (matches.length > 1) {
     const first = (r) => r.observations.find((o) => o.value != null)?.value ?? "no values";
     throw new ToolError(
-      `Row selector '${wantLabel}' matches ${matches.length} different rows in ${docRef(doc)}/${doc.country.iso3}, which the source repeats under different headings. They are distinct series: ` + matches.map((m, i) => `[${i + 1}] first value ${first(m)}`).join(", ") + `. Select one with '${wantLabel}[1]' \u2026 '${wantLabel}[${matches.length}]'.`,
+      `Row selector '${wantLabel}' matches ${matches.length} different rows in ${docRef(doc)}/${doc.country.iso3}, which the source repeats under different headings. They are distinct series: ` + matches.map((m, i) => `[${i + 1}] ${rowSpan(m)}, first value ${first(m)}`).join(", ") + `. Select one with '${wantLabel}[1]' \u2026 '${wantLabel}[${matches.length}]'.`,
       {
         table: docRef(doc),
         country: doc.country.iso3,
@@ -2189,8 +2235,8 @@ function selectRow(doc, want) {
   }
   const near = doc.series.map((s) => s.label).filter((l) => l.toLowerCase().includes(want.toLowerCase()));
   throw new ToolError(
-    near.length ? `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}, but ${near.length} row(s) contain those words: ${rowList(near)}. Use the exact label.` : `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}. Available rows: ${rowList(doc.series.map((s) => s.label))}`,
-    { table: docRef(doc), country: doc.country.iso3, available_rows: doc.series.map((s) => s.label) }
+    near.length ? `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}, but ${near.length} row(s) contain those words: ${rowList(near)}. Use the exact label.` : `No row '${want}' in ${docRef(doc)}/${doc.country.iso3}. Available rows: ${rowList(rowNames(doc, true))}`,
+    { table: docRef(doc), country: doc.country.iso3, available_rows: rowNames(doc) }
   );
 }
 async function fetchCaribstatSeries(id, opts = {}) {
@@ -2238,8 +2284,9 @@ async function fetchCaribstatSeries(id, opts = {}) {
   const observations = future.size ? row.observations.map((o) => future.has(o.period) && o.value !== null ? { ...o, note: bankFutureNote(o.period) } : o) : row.observations;
   let defaultRow;
   if (!parsed.row && doc.series.length > 1) {
-    const same = doc.series.filter((s) => s.label === row.label).length;
-    defaultRow = { selector: same > 1 ? `${row.label}[1]` : row.label, rows: doc.series.map((s) => s.label) };
+    const i = defaultRowIndex(doc);
+    const repeated = doc.series.filter((s) => s.label === doc.series[i].label).length;
+    defaultRow = { selector: rowNames(doc)[i], rows: rowNames(doc, true), ...i > 0 ? { repeated } : {} };
   }
   return {
     doc,
@@ -2712,7 +2759,7 @@ function searchCaribstat(query, limit = 4) {
       why: e.provider === "ECCB" ? `${e.title}, ${e.geographies} ECCB geographies${e.withheld?.length ? ` (not ${e.withheld.join(", ")})` : ""}, ${(e.freqs ?? []).join("/")}` : `${e.title}, Barbados, ${(e.sheets ?? []).length} sheet(s)`
     });
   }
-  return out.sort((a, b) => b.score - a.score).slice(0, limit).map(({ entry, iso3, id, why }) => ({ entry, iso3, id, why }));
+  return out.sort((a, b) => b.score - a.score).slice(0, limit).map(({ entry, iso3, id, why, score }) => ({ entry, iso3, id, why, topical: score > 1 }));
 }
 var UNCTAD_GDP_FALLBACK = {
   AIA: { name: "Anguilla", slug: "anguilla" },
@@ -2750,12 +2797,103 @@ var RELATED = {
       { id: `caribstat/ECCB/consumer-price-index/${iso3}.a#Inflation Rate - end of period`, label: "Inflation, end of period (ECCB)" }
     ],
     definition: "The ECCB reports inflation end of period, the change to December, not the annual-average change the World Bank series measures."
+  }),
+  gdp_growth: (iso3) => ({
+    series: [
+      { id: `caribstat/ECCB/gva-growth-constant-prices/${iso3}.a#Gross Domestic Product at Market Prices`, label: "Real GDP growth at market prices (ECCB)" }
+    ],
+    definition: "The ECCB reports growth in GDP at market prices in constant 2018 prices, from its own national accounts table. The World Bank and the IMF compile their own growth series, so the figures can differ."
   })
 };
+var NOT_PUBLISHED = {
+  gdp_growth: /* @__PURE__ */ new Set(["GRD", "KNA", "XCU"])
+};
 function eccbRelated(key, iso3) {
-  if (!ECCU_ISO3.has(iso3)) return void 0;
+  if (!ECCU_ISO3.has(iso3) || NOT_PUBLISHED[key]?.has(iso3)) return void 0;
   const f = RELATED[key];
   return f ? f(iso3) : void 0;
+}
+
+// ../server/src/core/imf-year-basis.ts
+var F = ["fiscal"];
+var FG = ["fiscal", "growth"];
+var FC = ["fiscal", "current_account"];
+var FGC = ["fiscal", "growth", "current_account"];
+var JUL = "July to June";
+var APR = "April to March";
+var OCT = "October to September";
+var AUG = "August to July";
+var IMF_YEAR_BASIS = {
+  BGD: { labelled: "end", months: JUL, subjects: FGC },
+  BHS: { labelled: "end", months: JUL, subjects: F },
+  BRB: { labelled: "end", months: APR, subjects: F },
+  BTN: { labelled: "end", months: JUL, subjects: FC },
+  BWA: { labelled: "start", months: APR, subjects: F },
+  DMA: { labelled: "start", months: JUL, subjects: F },
+  EGY: { labelled: "end", months: JUL, subjects: FGC },
+  ETH: { labelled: "end", months: JUL, subjects: FGC },
+  FJI: { labelled: "start", months: AUG, subjects: F },
+  FSM: { labelled: "end", months: OCT, subjects: FGC },
+  HTI: { labelled: "end", months: OCT, subjects: FGC },
+  IND: { labelled: "start", months: APR, subjects: FGC },
+  IRN: { labelled: "start", months: "21 March to 20 March", subjects: FGC },
+  JAM: { labelled: "start", months: APR, subjects: F },
+  LCA: { labelled: "end", months: APR, subjects: F },
+  LSO: { labelled: "start", months: APR, subjects: FGC },
+  MHL: { labelled: "end", months: OCT, subjects: FGC },
+  MMR: { labelled: "end", subjects: FGC },
+  MUS: { labelled: "start", months: JUL, subjects: F },
+  NPL: { labelled: "end", months: AUG, subjects: FGC },
+  NRU: { labelled: "end", months: JUL, subjects: FGC },
+  PAK: { labelled: "end", months: JUL, subjects: FGC },
+  PLW: { labelled: "end", months: OCT, subjects: FGC },
+  PRI: { labelled: "end", months: JUL, subjects: FG },
+  SWZ: { labelled: "start", months: APR, subjects: F },
+  TON: { labelled: "end", months: JUL, subjects: FGC },
+  TTO: { labelled: "end", months: OCT, subjects: F },
+  WSM: { labelled: "end", months: JUL, subjects: FGC }
+};
+var SUBJECTS = {
+  GGXWDG_NGDP: "fiscal",
+  GGXCNL_NGDP: "fiscal",
+  GGR_NGDP: "fiscal",
+  GGX_NGDP: "fiscal",
+  GGR_G01_GDP_PT: "fiscal",
+  G_X_G01_GDP_PT: "fiscal",
+  NGDP_RPCH: "growth",
+  BCA_NGDPD: "current_account"
+};
+var SUBJECT_WORDS = {
+  fiscal: "fiscal data",
+  growth: "GDP growth",
+  current_account: "current account data"
+};
+function parseImfSeriesId(seriesId) {
+  let m = /^imf\/([A-Z0-9_]+)$/.exec(seriesId);
+  if (m) return { code: m[1] };
+  m = /^(?:imf-sdmx\/WEO_[^/]+|dbnomics\/IMF\/WEO:[^/]+)\/([A-Z0-9]+)\.([A-Z0-9_]+)\./.exec(seriesId);
+  return m ? { iso3: m[1], code: m[2] } : void 0;
+}
+function basisFor(seriesId, iso3) {
+  const id = parseImfSeriesId(seriesId);
+  const subject = id && SUBJECTS[id.code];
+  const basis = IMF_YEAR_BASIS[iso3 ?? id?.iso3 ?? ""];
+  return subject && basis?.subjects.includes(subject) ? { basis, subject } : void 0;
+}
+function fiscalYearLabel(basis, year) {
+  const first = basis.labelled === "end" ? year - 1 : year;
+  return `FY${first}/${String((first + 1) % 100).padStart(2, "0")}`;
+}
+function imfFiscalYearOf(seriesId, iso3, period) {
+  const found = /^\d{4}$/.test(period) ? basisFor(seriesId, iso3) : void 0;
+  return found ? fiscalYearLabel(found.basis, Number(period)) : void 0;
+}
+function imfYearBasisNote(seriesId, country, examplePeriod) {
+  const found = basisFor(seriesId, country?.iso3);
+  if (!found) return void 0;
+  const { basis, subject } = found;
+  const example = examplePeriod && /^\d{4}$/.test(examplePeriod) ? ` Here ${examplePeriod} is ${fiscalYearLabel(basis, Number(examplePeriod))}.` : "";
+  return `The IMF files ${SUBJECT_WORDS[subject]} for ${country?.name ?? "this economy"} by fiscal year${basis.months ? ` (${basis.months})` : ""} and labels each with the year it ${basis.labelled === "end" ? "ends" : "begins"}.${example} Source: the metadata of the IMF's dated WEO editions of October 2025 and April 2026.`;
 }
 
 // ../server/src/core/limitations.ts
@@ -2872,6 +3010,10 @@ function requireCountry(input) {
   }
   return c;
 }
+function lastOutturnPeriod(obs) {
+  const nonNull = obs.filter((o) => o.value != null);
+  return (nonNull.filter((o) => !/projection/i.test(o.note ?? "")).at(-1) ?? nonNull.at(-1))?.period;
+}
 function finishSeries(result, opts) {
   const windowed = filterPeriodRange(result.observations, opts.start, opts.end);
   let obs = windowed;
@@ -2893,6 +3035,8 @@ function finishSeries(result, opts) {
   while (a < b && obs[a].value == null) a++;
   while (b > a && obs[b - 1].value == null) b--;
   obs = obs.slice(a, b);
+  const yearBasis = imfYearBasisNote(result.series_id, result.country, lastOutturnPeriod(obs));
+  if (yearBasis) result.notes.push(yearBasis);
   if (opts.limit === 1) {
     const nonNull = obs.filter((o) => o.value != null);
     const outturns = nonNull.filter((o) => !/projection/i.test(o.note ?? "") && !isBankFutureNote(o.note));
@@ -3041,6 +3185,9 @@ function crossEditionMismatchNote(metaTable, dataset, thisEdition) {
   if (!otherEd || otherEd.year === thisEdition.year && otherEd.month === thisEdition.month) return void 0;
   return `The IMF's ${refKind} database is currently at a different edition (${other.source}) than this series' edition (${thisEdition.label}). Fiscal indicators drawn from the two databases (e.g. revenue/expenditure vs. debt/balance) may temporarily reflect different releases.`;
 }
+function imfGroupNote(country) {
+  return `This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`;
+}
 async function indicatorFromDataMapper(ctx, def, country, opts) {
   const [code, dataset] = def.datamapper;
   const now = ctx.now ? ctx.now() : /* @__PURE__ */ new Date();
@@ -3048,6 +3195,7 @@ async function indicatorFromDataMapper(ctx, def, country, opts) {
   const { boundaryYear, clamped } = computeBoundaryYear(s.horizonYear, now, s.edition?.year);
   const kind = dataset === "FM" ? "IMF Fiscal Monitor" : "IMF WEO";
   const notes = def.notes ? [def.notes] : [];
+  if (country.aggregate) notes.push(imfGroupNote(country));
   let editionLabel;
   if (s.edition?.year && s.edition?.month) {
     editionLabel = s.edition.label;
@@ -3209,7 +3357,7 @@ function buildSourceAttempts(ctx, def, country, opts) {
     if (def.datamapper) {
       attempts.push({ label: "IMF DataMapper API", run: () => indicatorFromDataMapper(ctx, def, country, opts) });
     }
-    if (def.dbnomics) {
+    if (def.dbnomics && !country.aggregate) {
       attempts.push({ label: "IMF WEO (via DBnomics)", run: () => indicatorFromDbnomics(ctx, def, country, opts) });
     }
   };
@@ -3337,10 +3485,10 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
   if (definitiveAbsence) {
     const labels = tried.map((t) => t.label);
     const sources = tried.map((t, i) => ({ source: t.label, no_published_data: true, reason: cleanReason(errors[i]) }));
-    const related = eccbRelated(def.key, country.iso3);
-    if (related) {
+    const related2 = eccbRelated(def.key, country.iso3);
+    if (related2) {
       throw new ToolError(
-        `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. The Eastern Caribbean Central Bank publishes a related series on its own definition: ` + related.series.map((s) => `'${s.id}'`).join(" and ") + `. ${related.definition} Fetch it with get_series and state that definition when you cite it. It is not substituted here because the measures differ.`,
+        `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. The Eastern Caribbean Central Bank publishes a related series on its own definition: ` + related2.series.map((s) => `'${s.id}'`).join(" and ") + `. ${related2.definition} Fetch it with get_series and state that definition when you cite it. It is not substituted here because the measures differ.`,
         {
           ...absenceDetails,
           indicator: def.key,
@@ -3348,8 +3496,8 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
           no_published_data: true,
           publisher: "Eastern Caribbean Central Bank",
           publisher_url: "https://www.eccb-centralbank.org/statistics",
-          related_series: related.series,
-          definition_note: related.definition,
+          related_series: related2.series,
+          definition_note: related2.definition,
           sources
         }
       );
@@ -3363,10 +3511,12 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
   const windowMiss = attemptDetails.find((d) => d?.no_published_data === false && d.available_range);
   const statedCode = attemptCodes[0] && attemptCodes.every((c) => c === attemptCodes[0]) ? attemptCodes[0] : void 0;
   const code = anyErrorWasTransient ? "upstream_unavailable" : windowMiss ? windowMiss.gap_in_published_range ? "data_gap" : "out_of_range" : statedCode ?? "upstream_unavailable";
+  const related = anyErrorWasTransient && CARIBSTAT_ENABLED ? eccbRelated(def.key, country.iso3) : void 0;
   throw new ToolError(
-    `Could not retrieve '${def.key}' for ${country.name}: ${errors.map(cleanReason).join(" | ")}`,
+    `Could not retrieve '${def.key}' for ${country.name}: ${errors.map(cleanReason).join(" | ")}` + (related ? `. The Eastern Caribbean Central Bank publishes a related series on its own definition: ${related.series.map((s) => `'${s.id}'`).join(" and ")}. ${related.definition}` : ""),
     {
       ...anyErrorWasTransient ? {} : windowMiss ?? {},
+      ...related ? { related_series: related.series, definition_note: related.definition } : {},
       indicator: def.key,
       country: country.iso3,
       sources: tried.map((t, i) => ({
@@ -3404,12 +3554,15 @@ async function getIndicatorAtEdition(ctx, def, country, edition, opts = {}) {
   const codeTemplate = dbnomicsCodeForEdition(rawCodeTemplate, edition);
   const imfVintage = IMF_VINTAGE_FLOWS[edition];
   let imfAnswer = "";
+  let imfUnreachable = false;
   if (imfVintage) {
     try {
       return await indicatorFromImfVintage(ctx, def, country, edition, imfVintage, codeTemplate, opts);
     } catch (e) {
       if (e instanceof NoSeriesForKeyError) {
         imfAnswer = `The IMF's own ${edition} dataflow answered and holds no series for ${country.name} on this indicator, so that edition may not cover it. `;
+      } else {
+        imfUnreachable = isTransientUpstreamError(e);
       }
     }
   }
@@ -3421,7 +3574,9 @@ async function getIndicatorAtEdition(ctx, def, country, edition, opts = {}) {
     throw new ToolError(
       `Could not retrieve the ${dataset} vintage of '${def.key}' for ${country.name}. ${imfAnswer}DBnomics: ${/[.!?]$/.test(msg) ? msg : `${msg}.`} DBnomics's dated WEO editions have been confirmed to exist back to 2008-04 (2011-10 is not loadable there). A date far outside that range, or a future date past the current edition, may not have a matching edition ingested.`,
       { indicator: def.key, country: country.iso3, edition },
-      isTransientUpstreamError(e) ? "upstream_unavailable" : void 0
+      // DBnomics not holding an edition says nothing while the IMF, which
+      // does, could not be reached.
+      imfUnreachable || isTransientUpstreamError(e) ? "upstream_unavailable" : void 0
     );
   }
 }
@@ -3455,6 +3610,13 @@ function dbnomicsCodeForEdition(codeTemplate, edition) {
 function isPre2010Edition(edition) {
   return /^\d{4}-\d{2}$/.test(edition) && edition < "2010-04";
 }
+function servedWeoEdition(result) {
+  const dated = /^dbnomics\/IMF\/WEO:(\d{4}-(?:04|10))\//.exec(result.series_id);
+  if (dated) return dated[1];
+  if (!result.series_id.startsWith("imf/") || /^Fiscal Monitor/i.test(result.citation.dataset)) return void 0;
+  const ed = parseEditionLabel(result.citation.dataset);
+  return ed && (ed.month === 4 || ed.month === 10) ? `${ed.year}-${String(ed.month).padStart(2, "0")}` : void 0;
+}
 function imfVintageLabel(flow) {
   const [, flowId] = flow.split("/");
   const m = /^WEO_(\d{4})_([A-Z]{3})_VINTAGE$/.exec(flowId ?? "");
@@ -3484,7 +3646,7 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true, hostState: hostStateOf(ctx) });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
@@ -3504,7 +3666,7 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
         ...projNote ? [projNote] : [],
         ...latestActualNote ? [latestActualNote] : [],
-        ...country.aggregate ? [`This is the IMF's own figure for the group it names ${country.name}, with the IMF's membership and weighting. It can differ from the World Bank aggregate of the same name.`] : []
+        ...country.aggregate ? [imfGroupNote(country)] : []
       ]
     },
     opts
@@ -3654,7 +3816,7 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
     if (c.defaultRow) {
       const shown = c.defaultRow.rows.slice(0, 12);
       caribNotes.push(
-        `No row was named, so this is the table's first row, '${c.label}'. The table has ${c.defaultRow.rows.length} rows: ` + shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") + `. Add '#Row Label' to the series id to choose one.`
+        (c.defaultRow.repeated ? `No row was named, so this is '${c.defaultRow.selector}', the most recent of the ${c.defaultRow.repeated} rows the source gives that label. ` : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) + `The table has ${c.defaultRow.rows.length} rows: ` + shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") + `. Add '#Row Label' to the series id to choose one.`
       );
     }
     const notice = reviewNotice(await fetchBankReviews(), {
@@ -3942,11 +4104,35 @@ async function countrySnapshot(ctx, countryInput) {
   const notes = [
     "Latest available observation per indicator; periods differ because sources update on different schedules."
   ];
+  const imfByKey = /* @__PURE__ */ new Map();
+  if (!wbUnreachable && !NOT_WB_ECONOMIES.has(country.iso3)) {
+    for (const def of defs) {
+      const s = byCode2.get(def.wb);
+      if (!def.datamapper || s && latestNonNull(s.observations)?.value != null) continue;
+      imfByKey.set(
+        def.key,
+        indicatorFromDataMapper(ctx, def, country, { limit: 1 }).catch((e) => {
+          if (isTransientUpstreamError(e)) unavailable.push({ source: "IMF DataMapper", reason: cleanReason(e?.message) });
+          return void 0;
+        })
+      );
+    }
+  }
+  const fromImf = [];
   let countryName = country.name;
   for (const def of defs) {
     const s = byCode2.get(def.wb);
     const latest = s ? latestNonNull(s.observations) : void 0;
     if (!s || !latest || latest.value == null) {
+      const imf = def.datamapper && !wbUnreachable ? await imfByKey.get(def.key) : void 0;
+      const imfLatest = imf ? latestNonNull(imf.observations) : void 0;
+      if (imf && imfLatest?.value != null) {
+        items.push({ indicator: def.key, label: imf.name, period: imfLatest.period, value: imfLatest.value, unit: def.unit, citation: imf.citation });
+        fromImf.push({ key: def.key, label: def.label, projection: /projection/i.test(imfLatest.note ?? "") });
+        const basis = imfYearBasisNote(imf.series_id, imf.country, imfLatest.period);
+        if (basis) notes.push(basis);
+        continue;
+      }
       missing.push(def.key);
       continue;
     }
@@ -3966,7 +4152,14 @@ async function countrySnapshot(ctx, countryInput) {
       })
     });
   }
-  const fallbackIndicators = [];
+  if (fromImf.length) {
+    const projected = fromImf.filter((x) => x.projection).map((x) => x.label);
+    notes.push(
+      `The World Bank publishes no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` + (projected.length ? ` An IMF estimate or projection: ${projected.join(", ")}.` : "")
+    );
+    if (country.aggregate) notes.push(imfGroupNote(country));
+  }
+  const fallbackIndicators = fromImf.map((x) => x.key);
   try {
     const debtDef = getIndicatorDef("govt_debt_gdp");
     const s = await getIndicator(ctx, "govt_debt_gdp", country.iso3, { limit: 1 });
@@ -3980,6 +4173,8 @@ async function countrySnapshot(ctx, countryInput) {
         unit: debtDef.unit,
         citation: s.citation
       });
+      const basis = imfYearBasisNote(s.series_id, s.country, latest.period);
+      if (basis) notes.push(`Government debt: ${basis}`);
       if (s.fallback_used) {
         fallbackIndicators.push("govt_debt_gdp");
         notes.push(`Government debt: ${s.notes[s.notes.length - 1] ?? "served from a fallback source."}`);
@@ -4031,7 +4226,7 @@ async function countrySnapshot(ctx, countryInput) {
       }
     }
     if (items.length) {
-      if (byCode2.size === 0 && !wbUnreachable) {
+      if (byCode2.size === 0 && !wbUnreachable && !fromImf.length) {
         notes.push(
           "The World Bank publishes none of its headline indicators for this economy, so everything here comes from the regional central bank."
         );
@@ -4137,7 +4332,7 @@ var BASE5 = "https://api.frankfurter.dev/v1";
 async function listEcbCurrencies() {
   return await fetchJson(`${BASE5}/currencies`, { ttlSeconds: 86400 });
 }
-async function getEcbRates(base, symbols, date) {
+async function getEcbRates(base, symbols, date, todayUtc) {
   if (date && date < "1999-01-04") {
     throw new ToolError(
       "ECB reference rates begin on 1999-01-04. For earlier periods use annual official rates (World Bank series PA.NUS.FCRF).",
@@ -4146,24 +4341,28 @@ async function getEcbRates(base, symbols, date) {
   }
   const path = date ? `/${date}` : "/latest";
   const apiUrl = `${BASE5}${path}?base=${encodeURIComponent(base)}&symbols=${symbols.map(encodeURIComponent).join(",")}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: date ? 604800 : 1800 });
+  const data = await fetchJson(apiUrl, { ttlSeconds: date && !(todayUtc && date >= todayUtc) ? 604800 : 1800 });
   if (!data.rates || !data.date) {
     throw new ToolError("Frankfurter returned an unexpected payload", { api_url: apiUrl });
   }
   return { base: data.base ?? base, date: data.date, rates: data.rates, apiUrl };
 }
-async function getEcbAnnualAverage(base, symbol, year) {
+async function getEcbAnnualAverage(base, symbol, year, yearInProgress = false) {
   if (year < 1999) {
     throw new ToolError("ECB reference rates begin in 1999; earlier years use World Bank annual official rates.", { year });
   }
   const apiUrl = `${BASE5}/${year}-01-01..${year}-12-31?base=${encodeURIComponent(base)}&symbols=${encodeURIComponent(symbol)}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 604800 });
-  const days = Object.values(data.rates ?? {});
-  const values = days.map((d) => d[symbol]).filter((v) => typeof v === "number");
+  const data = await fetchJson(apiUrl, { ttlSeconds: yearInProgress ? 3600 : 604800 });
+  const dated = Object.entries(data.rates ?? {}).filter(([day, d]) => day.startsWith(`${year}-`) && typeof d[symbol] === "number").sort(([a], [b]) => a.localeCompare(b));
+  const values = dated.map(([, d]) => d[symbol]);
   if (values.length === 0) {
-    throw new ToolError(`No ECB daily rates found for ${base}/${symbol} in ${year}.`, { year });
+    throw new ToolError(
+      yearInProgress ? `The ECB has not published a ${base}/${symbol} reference rate for ${year} yet. The first one comes on the year's first working day. Omit 'date' for the latest rate.` : `No ECB daily rates found for ${base}/${symbol} in ${year}.`,
+      { year },
+      "no_published_data"
+    );
   }
-  return { average: values.reduce((a, b) => a + b, 0) / values.length, days: values.length, values, apiUrl };
+  return { average: values.reduce((a, b) => a + b, 0) / values.length, days: values.length, values, firstDate: dated[0][0], lastDate: dated[dated.length - 1][0], apiUrl };
 }
 
 // ../server/src/core/pegs.ts
@@ -4607,6 +4806,9 @@ async function wbUsdPerUnit(ctx, currency, year) {
     })
   };
 }
+function earlierRateNote(requested, served, todayUtc) {
+  return requested === todayUtc ? `Requested ${requested}, which is today. The latest published ECB reference rate is ${served}. The ECB publishes on working days, in the afternoon in Frankfurt.` : `Requested ${requested}; nearest ECB working day is ${served} (weekends/holidays have no reference rate).`;
+}
 async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
   if (!Number.isFinite(amount)) throw new ToolError("'amount' must be a number.");
   const from = fromRaw.trim().toUpperCase();
@@ -4645,10 +4847,23 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
   const fromPeg = pegDecision(from, date, todayUtc);
   const toPeg = pegDecision(to, date, todayUtc);
   const exactSide = (cur, d) => cur === "USD" || d?.applies === true;
-  const ecbSet = exactSide(from, fromPeg) && exactSide(to, toPeg) ? /* @__PURE__ */ new Set() : new Set(Object.keys(await listEcbCurrencies()));
+  const thisYear = parseInt(todayUtc.slice(0, 4), 10);
+  const isFuture = dayDate ? dayDate > todayUtc : yearOnly !== void 0 && yearOnly > thisYear;
+  const futureDateError = () => new ToolError(
+    `'${date}' is in the future (today is ${todayUtc}). Exchange rates are published only up to the present day, so there is no rate to convert at. Omit 'date' for the latest rate.` + [fromPeg, toPeg].flatMap((d) => d && !d.applies && d.why === "future" ? [d.peg] : []).map((p) => ` ${p.currency} is fixed to the US dollar at ${p.parityAsPublished} by the ${p.authority}, and StatCite does not apply a peg to a future date.`).join(""),
+    { date, today: todayUtc },
+    "out_of_range"
+  );
+  const unlessFuture = (e) => isFuture && isTransientUpstreamError(e) ? futureDateError() : e;
+  const ecbSet = exactSide(from, fromPeg) && exactSide(to, toPeg) ? /* @__PURE__ */ new Set() : new Set(Object.keys(await listEcbCurrencies().catch((e) => {
+    throw unlessFuture(e);
+  })));
   const bothEcb = ecbSet.has(from) && ecbSet.has(to) && !fromPeg?.applies && !toPeg?.applies;
+  const needsEcb = bothEcb || [from, to].some((c, i) => c !== "USD" && ecbSet.has(c) && !(i === 0 ? fromPeg : toPeg)?.applies);
+  if (isFuture && needsEcb && (dayDate || bothEcb)) throw futureDateError();
   if (bothEcb && yearOnly && yearOnly >= 1999) {
-    const r = await getEcbAnnualAverage(from, to, yearOnly);
+    const partial = yearOnly === thisYear;
+    const r = await getEcbAnnualAverage(from, to, yearOnly, partial);
     const rateDecimal2 = averageDecimal(r.values);
     return {
       amount,
@@ -4658,20 +4873,18 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
       rate: Number(r.average.toFixed(8)),
       ...rateDecimal2 === void 0 ? {} : { rate_decimal: rateDecimal2 },
       rate_date: String(yearOnly),
-      method: `Annual average of ECB daily reference rates for ${yearOnly} (${r.days} trading days): ${amount} ${from} \xD7 ${r.average.toFixed(6)} = ${(amount * r.average).toFixed(4)} ${to}`,
+      method: `${partial ? "Year-to-date average" : "Annual average"} of ECB daily reference rates for ${yearOnly} (${r.days} trading days${partial ? `, ${r.firstDate} to ${r.lastDate}` : ""}): ${amount} ${from} \xD7 ${r.average.toFixed(6)} = ${(amount * r.average).toFixed(4)} ${to}`,
       precision: "annual_average",
-      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: `${yearOnly} (annual average)`, apiUrl: r.apiUrl })],
-      notes: []
+      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: partial ? `${yearOnly} (average of ${r.firstDate} to ${r.lastDate})` : `${yearOnly} (annual average)`, apiUrl: r.apiUrl })],
+      notes: partial ? [`${yearOnly} is not complete. This is the average of the ${r.days} trading days from ${r.firstDate} to ${r.lastDate}, and it will change until the year ends. Describe it as a year-to-date average.`] : []
     };
   }
   if (bothEcb && !yearOnly) {
-    const r = await getEcbRates(from, [to], dayDate);
+    const r = await getEcbRates(from, [to], dayDate, todayUtc);
     const rate2 = r.rates[to];
     if (typeof rate2 !== "number" || !Number.isFinite(rate2)) throw new ToolError(`ECB rate ${from}\u2192${to} unavailable.`, { from, to });
     const notes2 = [];
-    if (dayDate && r.date !== dayDate) {
-      notes2.push(`Requested ${dayDate}; nearest ECB working day is ${r.date} (weekends/holidays have no reference rate).`);
-    }
+    if (dayDate && r.date !== dayDate) notes2.push(earlierRateNote(dayDate, r.date, todayUtc));
     const rateDecimal2 = plainDecimal(rate2);
     return {
       amount,
@@ -4718,16 +4931,14 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
     }
     if (decision && !decision.applies) notes.push(decision.reason);
     if (ecbSet.has(cur) && !yearOnly) {
-      const r = await getEcbRates(cur, ["USD"], dayDate);
+      const r = await getEcbRates(cur, ["USD"], dayDate, todayUtc);
       const usdRate = r.rates?.USD;
       if (typeof usdRate !== "number" || !Number.isFinite(usdRate)) {
         throw new ToolError(`ECB rate ${cur}\u2192USD unavailable${r.date ? ` for ${r.date}` : ""}, so the USD bridge cannot be built.`, r.date ? { currency: cur, date: r.date } : { currency: cur });
       }
       citations.push(ecbFxCitation(ctx, { base: cur, quote: "USD", rateDate: r.date, apiUrl: r.apiUrl }));
       rateDate = rateDate || r.date;
-      if (dayDate && r.date !== dayDate) {
-        notes.push(`Requested ${dayDate}; nearest ECB working day is ${r.date} (weekends/holidays have no reference rate).`);
-      }
+      if (dayDate && r.date !== dayDate) notes.push(earlierRateNote(dayDate, r.date, todayUtc));
       legs.push({ currency: cur, kind: "ecb", usd_per_unit: r.rates.USD, period: r.date, source: "ECB daily reference rate" });
       kinds.push("ecb");
       return { usd: r.rates.USD, units: 1, text: r.rates.USD.toFixed(6), figures: { usd: r.rates.USD, units: 1 } };
@@ -4745,7 +4956,7 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
         wrapped.cause = e;
         throw wrapped;
       }
-      throw e;
+      throw unlessFuture(e);
     }
     if (wb.citation) citations.push(wb.citation);
     if (dayDate) {
@@ -4842,6 +5053,7 @@ function parseAsOfDate(input) {
   if (m) return new Date(Date.UTC(+m[1], 11, 31));
   return reject();
 }
+var WEO_FIRST_YEAR = 1980;
 function isPercentKind(indicatorKey) {
   const def = getIndicatorDef(indicatorKey);
   return def ? def.kind === "percent" : false;
@@ -4980,10 +5192,11 @@ async function verifyStat(ctx, p) {
   let revisionCheck;
   if (verdict === "mismatch" && isRegistry && !p.as_of && !p.strict_source) {
     const def = getIndicatorDef(p.indicator);
-    if (def?.dbnomics && p.country && !requireCountry(p.country).aggregate) {
+    if (def?.dbnomics && p.country && year >= WEO_FIRST_YEAR && !requireCountry(p.country).aggregate) {
       const nowDate = ctx.now ? ctx.now() : /* @__PURE__ */ new Date();
-      const prevEdition = previousWeoEdition(expectedWeoEdition(nowDate));
-      const nextLabel = nextExpectedWeoEditionLabel(nowDate);
+      const served = servedWeoEdition(result);
+      const prevEdition = previousWeoEdition(served ?? expectedWeoEdition(nowDate));
+      const nextLabel = nextExpectedWeoEditionLabel(nowDate, served);
       try {
         const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
@@ -5002,12 +5215,13 @@ async function verifyStat(ctx, p) {
           note: matches && !servedFromWeo ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The official figure comes from a different dataset (${result.series_id}), so the gap may be a difference between the two datasets or a later revision. Cite the official value and name its source.` : matches ? `The claimed value matches the previous IMF vintage (WEO ${prevEdition}: ${prevValue}). The figure was likely accurate when written and has since been revised. Treat this as a revision event, not necessarily an author error. Cite the current official value going forward.` : `The claim does not match the previous IMF vintage either (WEO ${prevEdition}: ${prevValue ?? "no value for this period"}).`
         };
         if (matches) diagnostics.push(revisionCheck.note);
-      } catch {
+      } catch (e) {
+        const transient = e instanceof ToolError ? e.code === "upstream_unavailable" : isTransientUpstreamError(e);
         revisionCheck = {
           status: "unavailable",
           previous_edition: `WEO ${prevEdition}`,
           next_edition_expected: nextLabel,
-          note: "The previous WEO edition could not be retrieved right now, so no revision judgment is offered."
+          note: transient ? "The previous WEO edition could not be retrieved right now, so no revision judgment is offered." : "StatCite found no figure for this series in the previous WEO edition, so no revision judgment is offered."
         };
       }
     }
@@ -5016,6 +5230,8 @@ async function verifyStat(ctx, p) {
   const projKind = /Fiscal Monitor/i.test(matched.note ?? "") ? "IMF Fiscal Monitor" : "IMF WEO";
   const officialLabel = bankFuture ? "official (a period the ECCB shades as future data)" : isProjection ? `official (${projKind} projection)` : "official";
   const explanation = verdict === "match" ? `Claimed ${fmt(p.claimed_value)} vs ${officialLabel} ${fmt(official)}${unitText} for ${period}, consistent (${why}).` : verdict === "close" ? `Claimed ${fmt(p.claimed_value)} vs ${officialLabel} ${fmt(official)}${unitText} for ${period}. In the right neighborhood but not exact (${why}). Cite the official value.` : `Claimed ${fmt(p.claimed_value)} vs ${officialLabel} ${fmt(official)}${unitText} for ${period}, materially different (${why}).` + (diagnostics.length ? " See diagnostics for likely causes." : "");
+  const fiscalYear = imfFiscalYearOf(result.series_id, result.country?.iso3, matched.period);
+  const yearSentence = fiscalYear ? ` The IMF's ${matched.period} here is fiscal year ${fiscalYear}.` : "";
   return {
     verdict,
     claimed_value: p.claimed_value,
@@ -5026,7 +5242,7 @@ async function verifyStat(ctx, p) {
     period,
     difference: Number(diff.toFixed(6)),
     relative_difference_pct: relPct == null ? null : Number(relPct.toFixed(3)),
-    explanation,
+    explanation: explanation + yearSentence,
     diagnostics,
     series: { id: result.series_id, name: result.name, unit: result.unit ?? void 0 },
     country: result.country,

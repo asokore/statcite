@@ -5,8 +5,9 @@
 # be reused, which is a different thing from whether it may be read.
 #
 # The distinction that matters:
-#   the NUMBERS are not ours. They belong to the World Bank, the IMF, the ECB
-#   and the BIS, and they carry those publishers' own licences, which every
+#   the NUMBERS are not ours. They belong to the World Bank, the IMF, the ECB,
+#   the BIS, the Eastern Caribbean Central Bank and the Central Bank of
+#   Barbados, and they carry those publishers' own licences, which every
 #   response names. Use them under those terms, and cite them.
 #
 #   the SERVICE is ours. The tool design, the verification logic and its

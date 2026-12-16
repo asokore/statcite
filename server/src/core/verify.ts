@@ -3,9 +3,11 @@
 
 import type { Citation, Ctx } from "./types.ts";
 import { ToolError, isBankFutureNote } from "./types.ts";
-import { getIndicator, getIndicatorAsOf, getIndicatorAtEdition, requireCountry } from "./series.ts";
+import { getIndicator, getIndicatorAsOf, getIndicatorAtEdition, requireCountry, servedWeoEdition } from "./series.ts";
+import { isTransientUpstreamError } from "./upstream.ts";
 import { getSeries } from "./series.ts";
 import { getIndicatorDef } from "./indicators.ts";
+import { imfFiscalYearOf } from "./imf-year-basis.ts";
 import { expectedWeoEdition, previousWeoEdition, nextExpectedWeoEditionLabel } from "./weo-calendar.ts";
 
 export type Verdict = "match" | "close" | "mismatch" | "cannot_verify";
@@ -161,6 +163,9 @@ function parseAsOfDate(input: string): Date {
   if (m) return new Date(Date.UTC(+m[1], 11, 31));
   return reject();
 }
+
+/** First year of the IMF's WEO database. */
+const WEO_FIRST_YEAR = 1980;
 
 function isPercentKind(indicatorKey: string): boolean {
   const def = getIndicatorDef(indicatorKey);
@@ -420,10 +425,16 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
   let revisionCheck: VerifyResult["revision_check"];
   if (verdict === "mismatch" && isRegistry && !p.as_of && !p.strict_source) {
     const def = getIndicatorDef(p.indicator);
-    if (def?.dbnomics && p.country && !requireCountry(p.country).aggregate) {
+    // WEO history starts in 1980, so for an earlier year there is no edition to
+    // compare with, and a probe would only report a failure to be retried.
+    if (def?.dbnomics && p.country && year >= WEO_FIRST_YEAR && !requireCountry(p.country).aggregate) {
       const nowDate = ctx.now ? ctx.now() : new Date();
-      const prevEdition = previousWeoEdition(expectedWeoEdition(nowDate));
-      const nextLabel = nextExpectedWeoEditionLabel(nowDate);
+      // The edition before the one actually served. The calendar alone is a
+      // month behind inside a release window, so on 20 October it probed the
+      // edition two steps back. It still decides when the figure is not the IMF's.
+      const served = servedWeoEdition(result);
+      const prevEdition = previousWeoEdition(served ?? expectedWeoEdition(nowDate));
+      const nextLabel = nextExpectedWeoEditionLabel(nowDate, served);
       try {
         const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
@@ -446,12 +457,15 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
             : `The claim does not match the previous IMF vintage either (WEO ${prevEdition}: ${prevValue ?? "no value for this period"}).`,
         };
         if (matches) diagnostics.push(revisionCheck.note!);
-      } catch {
+      } catch (e) {
+        const transient = e instanceof ToolError ? e.code === "upstream_unavailable" : isTransientUpstreamError(e);
         revisionCheck = {
           status: "unavailable",
           previous_edition: `WEO ${prevEdition}`,
           next_edition_expected: nextLabel,
-          note: "The previous WEO edition could not be retrieved right now, so no revision judgment is offered.",
+          note: transient
+            ? "The previous WEO edition could not be retrieved right now, so no revision judgment is offered."
+            : "StatCite found no figure for this series in the previous WEO edition, so no revision judgment is offered.",
         };
       }
     }
@@ -467,6 +481,10 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
         ? `Claimed ${fmt(p.claimed_value)} vs ${officialLabel} ${fmt(official)}${unitText} for ${period}. In the right neighborhood but not exact (${why}). Cite the official value.`
         : `Claimed ${fmt(p.claimed_value)} vs ${officialLabel} ${fmt(official)}${unitText} for ${period}, materially different (${why}).` +
           (diagnostics.length ? " See diagnostics for likely causes." : "");
+  // A match on the wrong fiscal year is still a wrong claim, so the year the
+  // label stands for goes in the sentence people read, not only in the notes.
+  const fiscalYear = imfFiscalYearOf(result.series_id, result.country?.iso3, matched.period);
+  const yearSentence = fiscalYear ? ` The IMF's ${matched.period} here is fiscal year ${fiscalYear}.` : "";
 
   return {
     verdict,
@@ -478,7 +496,7 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
     period,
     difference: Number(diff.toFixed(6)),
     relative_difference_pct: relPct == null ? null : Number(relPct.toFixed(3)),
-    explanation,
+    explanation: explanation + yearSentence,
     diagnostics,
     series: { id: result.series_id, name: result.name, unit: result.unit ?? undefined },
     country: result.country,

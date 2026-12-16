@@ -1,11 +1,14 @@
-// Country snapshot: headline indicators in (at most) two upstream calls.
+// Country snapshot: headline indicators in two upstream calls for most
+// economies. Growth and the current account each add one IMF call, and only
+// where the World Bank publishes neither.
 
-import type { Citation, Ctx } from "./types.ts";
+import type { Citation, Ctx, SeriesResult } from "./types.ts";
 import { ToolError } from "./types.ts";
 import { isTransientUpstreamError, hostStateOf } from "./upstream.ts";
-import { requireCountry, getIndicator, cleanReason } from "./series.ts";
+import { requireCountry, getIndicator, indicatorFromDataMapper, imfGroupNote, cleanReason } from "./series.ts";
+import { imfYearBasisNote } from "./imf-year-basis.ts";
 import { getIndicatorDef } from "./indicators.ts";
-import { fetchWbMulti } from "../adapters/worldbank.ts";
+import { fetchWbMulti, NOT_WB_ECONOMIES } from "../adapters/worldbank.ts";
 import { worldBankCitation } from "./citations.ts";
 import { latestNonNull } from "./transforms.ts";
 import { integratedTerritoryNote, INTEGRATED_TERRITORIES } from "./countries.ts";
@@ -156,11 +159,43 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
     "Latest available observation per indicator; periods differ because sources update on different schedules.",
   ];
 
+  // Started together and only for the gaps, so an economy the World Bank covers
+  // pays nothing. Each is one IMF payload. A failure leaves the key in missing.
+  const imfByKey = new Map<string, Promise<SeriesResult | undefined>>();
+  // Anguilla and Montserrat are in neither the World Bank nor the WEO, so the
+  // IMF is not asked for them either.
+  if (!wbUnreachable && !NOT_WB_ECONOMIES.has(country.iso3)) {
+    for (const def of defs) {
+      const s = byCode.get(def.wb!);
+      if (!def.datamapper || (s && latestNonNull(s.observations)?.value != null)) continue;
+      imfByKey.set(
+        def.key,
+        indicatorFromDataMapper(ctx, def, country, { limit: 1 }).catch((e: unknown) => {
+          if (isTransientUpstreamError(e)) unavailable.push({ source: "IMF DataMapper", reason: cleanReason((e as Error)?.message) });
+          return undefined;
+        }),
+      );
+    }
+  }
+  const fromImf: { key: string; label: string; projection: boolean }[] = [];
+
   let countryName = country.name;
   for (const def of defs) {
     const s = byCode.get(def.wb!);
     const latest = s ? latestNonNull(s.observations) : undefined;
     if (!s || !latest || latest.value == null) {
+      // get_indicator goes on to the IMF here, so the snapshot must not call the
+      // figure missing. Only when the World Bank answered: after an outage the
+      // IMF figure would be a stand-in, and sources_unavailable says so instead.
+      const imf = def.datamapper && !wbUnreachable ? await imfByKey.get(def.key) : undefined;
+      const imfLatest = imf ? latestNonNull(imf.observations) : undefined;
+      if (imf && imfLatest?.value != null) {
+        items.push({ indicator: def.key, label: imf.name, period: imfLatest.period, value: imfLatest.value, unit: def.unit, citation: imf.citation });
+        fromImf.push({ key: def.key, label: def.label, projection: /projection/i.test(imfLatest.note ?? "") });
+        const basis = imfYearBasisNote(imf.series_id, imf.country, imfLatest.period);
+        if (basis) notes.push(basis);
+        continue;
+      }
       missing.push(def.key);
       continue;
     }
@@ -181,13 +216,22 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
     });
   }
 
+  if (fromImf.length) {
+    const projected = fromImf.filter((x) => x.projection).map((x) => x.label);
+    notes.push(
+      `The World Bank publishes no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` +
+        (projected.length ? ` An IMF estimate or projection: ${projected.join(", ")}.` : ""),
+    );
+    if (country.aggregate) notes.push(imfGroupNote(country));
+  }
+
   // Government debt from the same chain get_indicator uses (IMF DataMapper API,
   // then IMF WEO via DBnomics, then World Bank central-government series) —
   // previously this fetched DBnomics directly, so country_snapshot and
   // get_indicator could silently disagree on the same headline number and vintage
   // for the same query (design D1/F5). finishSeries's limit=1 semantics already
   // prefer the latest non-projection ("outturn") observation.
-  const fallbackIndicators: string[] = [];
+  const fallbackIndicators: string[] = fromImf.map((x) => x.key);
   try {
     const debtDef = getIndicatorDef("govt_debt_gdp")!;
     const s = await getIndicator(ctx, "govt_debt_gdp", country.iso3, { limit: 1 });
@@ -201,6 +245,8 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
         unit: debtDef.unit,
         citation: s.citation,
       });
+      const basis = imfYearBasisNote(s.series_id, s.country, latest.period);
+      if (basis) notes.push(`Government debt: ${basis}`);
       if (s.fallback_used) {
         fallbackIndicators.push("govt_debt_gdp");
         notes.push(`Government debt: ${s.notes[s.notes.length - 1] ?? "served from a fallback source."}`);
@@ -273,7 +319,7 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
       // the call having failed. byCode is empty both when it returned an empty
       // envelope (Anguilla, live) and when it refused definitively (Montserrat,
       // live), and is non-empty whenever it served anything.
-      if (byCode.size === 0 && !wbUnreachable) {
+      if (byCode.size === 0 && !wbUnreachable && !fromImf.length) {
         notes.push(
           "The World Bank publishes none of its headline indicators for this economy, so everything here comes from the regional central bank.",
         );

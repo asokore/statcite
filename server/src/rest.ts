@@ -338,7 +338,9 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       if (!indicator || !country) return errJson(400, "Query parameters 'indicator' and 'country' are required, e.g. /v1/compare?indicator=govt_debt_gdp&country=BRB&period=2023.");
       const result = await compareSources(ctx, indicator, country, q.get("period") ?? undefined);
       // Divergence state can change as either source revises; keep the cache short.
-      return json(200, result, 3600);
+      // A comparison that lost a source to an outage is not cached, or the outage
+      // outlives itself. A source that publishes nothing here is not an outage.
+      return json(200, result, result.results.some((r) => !r.ok && !r.no_published_data) ? 0 : 3600);
     }
 
     if (path === "/v1/status") {
@@ -500,7 +502,11 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       // shared caches after the primary source recovers. A snapshot shortened by
       // an unreachable source is the same hazard: cached for an hour, it keeps
       // serving an incomplete picture after the source is back.
-      return json(200, snapshot, snapshot.fallback_used || snapshot.sources_unavailable ? 0 : 3600);
+      // growth and the current account come from the IMF only when the World Bank
+      // ANSWERED with nothing, so that snapshot is complete and cacheable. The debt
+      // item's fallback can be an outage, and an outage is never cached.
+      const provisional = snapshot.sources_unavailable || snapshot.fallback_indicators?.includes("govt_debt_gdp");
+      return json(200, snapshot, provisional ? 0 : 3600);
     }
 
     if (path === "/v1/verify") {
@@ -533,7 +539,8 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         as_of: q.get("as_of") ?? undefined,
       });
       usage.verdict = result.verdict;
-      return json(200, result, result.fallback_used ? 0 : 1800);
+      // An unavailable revision check is an outage, so it must not outlive it.
+      return json(200, result, result.fallback_used || result.revision_check?.status === "unavailable" ? 0 : 1800);
     }
 
     if (path === "/v1/inflation") {
@@ -549,18 +556,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       const from = q.get("from");
       const to = q.get("to");
       if (!from || !to) return errJson(400, "Required: amount, from, to. Optional: date (YYYY-MM-DD or YYYY).");
-      // A future date is the CALLER's error, not an upstream outage. Letting it
-      // through produced a 502 "Upstream data source problem", which blames the
-      // ECB for a request it was never going to be able to answer and tells the
-      // caller to retry something that can never succeed.
-      const fxDate = q.get("date");
-      if (fxDate) {
-        const year = Number(fxDate.slice(0, 4));
-        const thisYear = new Date().getUTCFullYear();
-        if (Number.isFinite(year) && year > thisYear) {
-          return errJson(422, `ECB reference rates are only published up to the present day; '${fxDate}' is in the future.`);
-        }
-      }
+      // A future date is refused inside fxConvert, so REST and MCP agree.
       return json(200, await fxConvert(ctx, qNum(q, "amount", true)!, from, to, q.get("date") ?? undefined), 1800);
     }
 

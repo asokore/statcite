@@ -1230,6 +1230,10 @@
                             "type": "string",
                             "description": "Present when ok is false: why this source returned nothing."
                           },
+                          "no_published_data": {
+                            "type": "boolean",
+                            "description": "Present and true when ok is false because the source answered and publishes nothing here. Absent when the source could not be reached."
+                          },
                           "excluded_from_comparison": {
                             "type": "boolean",
                             "description": "A related series on a different definition (for example the Eastern Caribbean Central Bank's own debt measure), shown for context and not counted in the spread."

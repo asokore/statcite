@@ -503,13 +503,13 @@ footer .cols a{display:inline-block;line-height:24px}
     <noscript><p class="lead" style="margin-top:14px">JavaScript is off, so every client is shown below in one stack, in this order: Claude, ChatGPT, Cursor, VS Code, Claude Code, Gemini CLI, Other (stdio), REST. The same instructions are on the <a href="/docs#connect">docs page</a>.</p></noscript>
     <div id="t-claude" class="tabpanel active" role="tabpanel" aria-labelledby="tab-claude" tabindex="0">
       <p>Open <a href="https://claude.ai/directory/connectors/statcite">StatCite in Claude's connector directory</a> and click <strong>Connect</strong>.</p>
-      <p>If the directory does not work for you, add it as a custom connector instead: Settings → Customize → Connectors → <strong>Add custom connector</strong> → paste the URL. Works on all plans (Free allows one custom connector).</p>
+      <p>Or add it by URL: Customize → Connectors → Add → Add custom connector → paste the URL. Works on all plans (Free allows one).</p>
       <pre>Name:  StatCite
 URL:   https://statcite.com/mcp</pre>
       <p style="margin-top:10px">Then confirm it works with a test prompt: <em>“Using StatCite, verify that US inflation was 4.1% in 2023 and cite the official source.”</em></p>
     </div>
     <div id="t-chatgpt" class="tabpanel" role="tabpanel" aria-labelledby="tab-chatgpt" tabindex="0">
-      <p>Settings → Apps &amp; Connectors → enable <strong>Developer mode</strong> (availability varies by plan and tier, see OpenAI's current docs) → create app with No Authentication. The server also implements the <code>search</code>/<code>fetch</code> pair used by deep-research connectors.</p>
+      <p>On the web, open <a href="https://chatgpt.com/plugins">ChatGPT Plugins</a> → + → Add custom MCP server → paste the URL, choose No authentication → Create as a plugin, then install it. The server also implements the <code>search</code>/<code>fetch</code> pair used by deep-research connectors.</p>
       <pre>MCP server URL:  https://statcite.com/mcp
 Authentication:  No authentication</pre>
       <p style="margin-top:10px">Then confirm it works with a test prompt: <em>“Using StatCite, verify that US inflation was 4.1% in 2023 and cite the official source.”</em></p>
@@ -844,7 +844,7 @@ function copyText(id, btn){
         var src=b.citation&&typeof b.citation.source_url==='string'&&/^https:\/\//i.test(b.citation.source_url)?b.citation.source_url:'';
         var cite=b.citation&&b.citation.citation_text?'<div class="cite">'+esc(b.citation.citation_text)+(src?' <a href="'+esc(src)+'" rel="noopener noreferrer">source ↗</a>':'')+'</div>':'';
         var verdict=VERDICTS[b.verdict]===1?b.verdict:'cannot_verify';
-        out.innerHTML='<div class="card"><span class="v-'+verdict+'">'+esc(String(b.verdict).replace('_',' '))+'</span> '+esc(b.explanation||'')+extra+note+cite+'</div>';
+        out.innerHTML='<div class="card" style="overflow-wrap:anywhere"><p>'+esc([(b.country||0).name,(b.series||0).name,b.period].filter(Boolean).join(', '))+'.</p><span class="v-'+verdict+'">'+esc(String(b.verdict).replace('_',' '))+'</span> '+esc(b.explanation||'')+extra+note+cite+'</div>';
         // Hand the result to share.js. Never let the share layer cost the verdict.
         try{ document.dispatchEvent(new CustomEvent('sc:verdict',{detail:{body:b,query:q.toString()}})); }catch(e){}
       })

@@ -7,6 +7,23 @@ import type { Observation } from "../core/types.ts";
 
 const BASE = "https://api.worldbank.org/v2";
 
+/** Economies that are not World Bank reporting economies at all. The bank
+ * refuses them on every indicator (both seen 2026-08-10), so asking costs a
+ * request, and during a World Bank outage it turned a known absence into 25
+ * seconds and an error to retry (2026-12-16). */
+export const NOT_WB_ECONOMIES = new Set(["AIA", "MSR"]);
+
+function notPublishedError(apiUrl: string, countryCode?: string, indicatorId?: string): ToolError {
+  const err = new ToolError(
+    `The World Bank does not publish indicator ${indicatorId ?? "(unknown)"} for '${countryCode ?? "(unknown)"}'. This is a coverage fact at the source, not a lookup failure, some economies (e.g. Anguilla, Montserrat) are not World Bank reporting economies at all.`,
+    { api_url: apiUrl, no_published_data: true, country: countryCode, indicator: indicatorId },
+  );
+  // The same refusal also comes back for an unknown indicator code, so a
+  // caller that supplied the code can check which one it was.
+  (err as ToolError & { wbParameterRefusal?: boolean }).wbParameterRefusal = true;
+  return err;
+}
+
 interface WbRow {
   indicator: { id: string; value: string };
   country: { id: string; value: string };
@@ -57,14 +74,7 @@ function parseEnvelope(
           { api_url: apiUrl, country: ctx.countryCode, unknown_country: true },
         );
       }
-      const err = new ToolError(
-        `The World Bank does not publish indicator ${ctx.indicatorId ?? "(unknown)"} for '${ctx.countryCode ?? "(unknown)"}'. This is a coverage fact at the source, not a lookup failure, some economies (e.g. Anguilla, Montserrat) are not World Bank reporting economies at all.`,
-        { api_url: apiUrl, no_published_data: true, country: ctx.countryCode, indicator: ctx.indicatorId },
-      );
-      // The same refusal also comes back for an unknown indicator code, so a
-      // caller that supplied the code can check which one it was.
-      (err as ToolError & { wbParameterRefusal?: boolean }).wbParameterRefusal = true;
-      throw err;
+      throw notPublishedError(apiUrl, ctx.countryCode, ctx.indicatorId);
     }
     throw new ToolError(`World Bank API error, ${text}`, { api_url: apiUrl });
   }
@@ -100,9 +110,11 @@ export async function fetchWbSeries(
   const params = new URLSearchParams({ format: "json", per_page: String(opts.perPage ?? 1000) });
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
   let parsed: ReturnType<typeof parseEnvelope>;
+  const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
+  const data = known ? undefined : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
   try {
+    if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
   } catch (e) {
     if (opts.checkIndicatorOnRefusal && (e as { wbParameterRefusal?: boolean }).wbParameterRefusal) {
@@ -146,6 +158,8 @@ export async function fetchWbMulti(
   indicatorIds: string[],
   opts: { mrv?: number; hostState?: Map<string, number> } = {},
 ): Promise<Map<string, WbSeries>> {
+  // An empty map is "answered and held nothing", which is what is known here.
+  if (NOT_WB_ECONOMIES.has(countryCode.toUpperCase())) return new Map();
   const params = new URLSearchParams({ format: "json", source: "2", per_page: "2000" });
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");

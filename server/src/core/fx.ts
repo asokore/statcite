@@ -10,6 +10,7 @@
 
 import type { Citation, Ctx } from "./types.ts";
 import { ToolError, today } from "./types.ts";
+import { isTransientUpstreamError } from "./upstream.ts";
 import { getEcbRates, getEcbAnnualAverage, listEcbCurrencies } from "../adapters/frankfurter.ts";
 import { fetchWbSeries } from "../adapters/worldbank.ts";
 import { ecbFxCitation, usdPegCitation, worldBankCitation } from "./citations.ts";
@@ -135,6 +136,13 @@ async function wbUsdPerUnit(
   };
 }
 
+/** Why an ECB rate is dated before the day asked for. */
+function earlierRateNote(requested: string, served: string, todayUtc: string): string {
+  return requested === todayUtc
+    ? `Requested ${requested}, which is today. The latest published ECB reference rate is ${served}. The ECB publishes on working days, in the afternoon in Frankfurt.`
+    : `Requested ${requested}; nearest ECB working day is ${served} (weekends/holidays have no reference rate).`;
+}
+
 export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw: string, date?: string): Promise<FxResult> {
   if (!Number.isFinite(amount)) throw new ToolError("'amount' must be a number.");
   const from = fromRaw.trim().toUpperCase();
@@ -170,15 +178,38 @@ export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw
   const exactSide = (cur: string, d?: PegDecision) => cur === "USD" || d?.applies === true;
   // When both sides are the US dollar or an applicable peg, the answer needs no
   // upstream at all, so the ECB currency list is not fetched either.
+  const thisYear = parseInt(todayUtc.slice(0, 4), 10);
+  const isFuture = dayDate ? dayDate > todayUtc : yearOnly !== undefined && yearOnly > thisYear;
+  const futureDateError = () =>
+    new ToolError(
+      `'${date}' is in the future (today is ${todayUtc}). Exchange rates are published only up to the present day, so there is no rate to convert at. Omit 'date' for the latest rate.` +
+        [fromPeg, toPeg]
+          .flatMap((d) => (d && !d.applies && d.why === "future" ? [d.peg] : []))
+          .map((p) => ` ${p.currency} is fixed to the US dollar at ${p.parityAsPublished} by the ${p.authority}, and StatCite does not apply a peg to a future date.`)
+          .join(""),
+      { date, today: todayUtc },
+      "out_of_range",
+    );
+  // An outage met on the way to a future date is not worth a retry: the date
+  // has no rate whether or not the source comes back.
+  const unlessFuture = (e: unknown) => (isFuture && isTransientUpstreamError(e) ? futureDateError() : e);
   const ecbSet =
     exactSide(from, fromPeg) && exactSide(to, toPeg)
       ? new Set<string>()
-      : new Set(Object.keys(await listEcbCurrencies()));
+      : new Set(Object.keys(await listEcbCurrencies().catch((e: unknown) => { throw unlessFuture(e); })));
   const bothEcb = ecbSet.has(from) && ecbSet.has(to) && !fromPeg?.applies && !toPeg?.applies;
+
+  // The ECB publishes nothing ahead of today. Sent upstream, a near future day
+  // came back as the latest rate with a note about weekends, and a further one
+  // as an outage to retry. Only ECB legs are refused: the World Bank path
+  // already answers with the years it covers.
+  const needsEcb = bothEcb || [from, to].some((c, i) => c !== "USD" && ecbSet.has(c) && !(i === 0 ? fromPeg : toPeg)?.applies);
+  if (isFuture && needsEcb && (dayDate || bothEcb)) throw futureDateError();
 
   // Annual-average for ECB pairs: average of the year's daily reference rates.
   if (bothEcb && yearOnly && yearOnly >= 1999) {
-    const r = await getEcbAnnualAverage(from, to, yearOnly);
+    const partial = yearOnly === thisYear;
+    const r = await getEcbAnnualAverage(from, to, yearOnly, partial);
     const rateDecimal = averageDecimal(r.values);
     return {
       amount, from, to,
@@ -186,21 +217,21 @@ export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw
       rate: Number(r.average.toFixed(8)),
       ...(rateDecimal === undefined ? {} : { rate_decimal: rateDecimal }),
       rate_date: String(yearOnly),
-      method: `Annual average of ECB daily reference rates for ${yearOnly} (${r.days} trading days): ${amount} ${from} × ${r.average.toFixed(6)} = ${(amount * r.average).toFixed(4)} ${to}`,
+      method: `${partial ? "Year-to-date average" : "Annual average"} of ECB daily reference rates for ${yearOnly} (${r.days} trading days${partial ? `, ${r.firstDate} to ${r.lastDate}` : ""}): ${amount} ${from} × ${r.average.toFixed(6)} = ${(amount * r.average).toFixed(4)} ${to}`,
       precision: "annual_average",
-      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: `${yearOnly} (annual average)`, apiUrl: r.apiUrl })],
-      notes: [],
+      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: partial ? `${yearOnly} (average of ${r.firstDate} to ${r.lastDate})` : `${yearOnly} (annual average)`, apiUrl: r.apiUrl })],
+      notes: partial
+        ? [`${yearOnly} is not complete. This is the average of the ${r.days} trading days from ${r.firstDate} to ${r.lastDate}, and it will change until the year ends. Describe it as a year-to-date average.`]
+        : [],
     };
   }
 
   if (bothEcb && !yearOnly) {
-    const r = await getEcbRates(from, [to], dayDate);
+    const r = await getEcbRates(from, [to], dayDate, todayUtc);
     const rate = r.rates[to];
     if (typeof rate !== "number" || !Number.isFinite(rate)) throw new ToolError(`ECB rate ${from}→${to} unavailable.`, { from, to });
     const notes: string[] = [];
-    if (dayDate && r.date !== dayDate) {
-      notes.push(`Requested ${dayDate}; nearest ECB working day is ${r.date} (weekends/holidays have no reference rate).`);
-    }
+    if (dayDate && r.date !== dayDate) notes.push(earlierRateNote(dayDate, r.date, todayUtc));
     const rateDecimal = plainDecimal(rate);
     return {
       amount, from, to,
@@ -259,7 +290,7 @@ export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw
     }
     if (decision && !decision.applies) notes.push(decision.reason);
     if (ecbSet.has(cur) && !yearOnly) {
-      const r = await getEcbRates(cur, ["USD"], dayDate);
+      const r = await getEcbRates(cur, ["USD"], dayDate, todayUtc);
       const usdRate = r.rates?.USD;
       if (typeof usdRate !== "number" || !Number.isFinite(usdRate)) {
         throw new ToolError(`ECB rate ${cur}→USD unavailable${r.date ? ` for ${r.date}` : ""}, so the USD bridge cannot be built.`, r.date ? { currency: cur, date: r.date } : { currency: cur });
@@ -268,9 +299,7 @@ export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw
       rateDate = rateDate || r.date;
       // Same disclosure as the direct ECB path: a weekend or holiday date is
       // answered with the nearest earlier working day's reference rate.
-      if (dayDate && r.date !== dayDate) {
-        notes.push(`Requested ${dayDate}; nearest ECB working day is ${r.date} (weekends/holidays have no reference rate).`);
-      }
+      if (dayDate && r.date !== dayDate) notes.push(earlierRateNote(dayDate, r.date, todayUtc));
       legs.push({ currency: cur, kind: "ecb", usd_per_unit: r.rates.USD, period: r.date, source: "ECB daily reference rate" });
       kinds.push("ecb");
       return { usd: r.rates.USD, units: 1, text: r.rates.USD.toFixed(6), figures: { usd: r.rates.USD, units: 1 } };
@@ -293,7 +322,7 @@ export async function fxConvert(ctx: Ctx, amount: number, fromRaw: string, toRaw
         wrapped.cause = e;
         throw wrapped;
       }
-      throw e;
+      throw unlessFuture(e);
     }
     if (wb.citation) citations.push(wb.citation);
     if (dayDate) {

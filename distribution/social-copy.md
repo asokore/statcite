@@ -66,7 +66,7 @@ Built by an economist tired of AI-drafted reports with unverifiable numbers.
 - Free, no auth, stateless Streamable HTTP: `https://statcite.com/mcp`
 - Implements ChatGPT's `search`/`fetch` pair too, so it works in deep-research connectors
 
-Add to Claude: Settings → Connectors → Add custom connector → paste the URL.
+Add to Claude: Customize → Connectors → Add → Add custom connector → paste the URL.
 Claude Code: `/plugin marketplace add asokore/statcite` then `/plugin install statcite@statcite` (also installs the verify-then-cite skill).
 Docs: https://statcite.com/docs — feedback very welcome.
 

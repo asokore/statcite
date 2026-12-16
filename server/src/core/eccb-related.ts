@@ -37,11 +37,25 @@ const RELATED: Record<string, (iso3: string) => EccbRelated> = {
     definition:
       "The ECCB reports inflation end of period, the change to December, not the annual-average change the World Bank series measures.",
   }),
+  gdp_growth: (iso3) => ({
+    series: [
+      { id: `caribstat/ECCB/gva-growth-constant-prices/${iso3}.a#Gross Domestic Product at Market Prices`, label: "Real GDP growth at market prices (ECCB)" },
+    ],
+    definition:
+      "The ECCB reports growth in GDP at market prices in constant 2018 prices, from its own national accounts table. The World Bank and the IMF compile their own growth series, so the figures can differ.",
+  }),
+};
+
+/** Members whose table the ECCB publishes empty, so a pointer would fail. The
+ * GDP growth set mirrors NA_2018_WITHHELD in adapters/caribstat.ts, and a test
+ * holds the two together. */
+const NOT_PUBLISHED: Record<string, ReadonlySet<string>> = {
+  gdp_growth: new Set(["GRD", "KNA", "XCU"]),
 };
 
 /** The ECCB series related to a registry key for an ECCU geography, if any. */
 export function eccbRelated(key: string, iso3: string): EccbRelated | undefined {
-  if (!ECCU_ISO3.has(iso3)) return undefined;
+  if (!ECCU_ISO3.has(iso3) || NOT_PUBLISHED[key]?.has(iso3)) return undefined;
   const f = RELATED[key];
   return f ? f(iso3) : undefined;
 }

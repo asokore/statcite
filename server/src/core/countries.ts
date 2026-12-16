@@ -431,6 +431,12 @@ export function resolveCountry(input: string, opts: { strict?: boolean } = {}): 
   if (codeAllowed && /^[A-Z0-9]{2,3}$/.test(upper) && byCode.has(upper)) return byCode.get(upper)!;
   const n = norm(raw);
   if (byName.has(n)) return byName.get(n)!;
+  // "Antigua & Barbuda" for "Antigua and Barbuda", and "Latin America and
+  // Caribbean" for the World Bank's "Latin America & Caribbean". Tried only
+  // after the plain reading misses, and only as a whole name.
+  for (const alt of [norm(raw.replace(/&/g, " and ")), n.replace(/ and /g, " ")]) {
+    if (byName.has(alt)) return byName.get(alt)!;
+  }
   // Unambiguous substring match ("republic of ireland" -> ireland).
   //
   // Two directions, and they are not equally safe. A known name containing
@@ -515,7 +521,10 @@ export function suggestCountries(input: string, limit = 5): string[] {
   if (!n) return [];
   const scored = NORM_NAMES.map(({ c, n: cn }) => {
     let score = 0;
-    if (cn.startsWith(n) || n.startsWith(cn)) score = 3;
+    // One typo away from the whole name beats a shared prefix, so "Austrlia"
+    // offers Australia and Austria rather than one of them.
+    if (n.length >= 5 && Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn)) score = 4;
+    else if (cn.startsWith(n) || n.startsWith(cn)) score = 3;
     else if (cn.includes(n) || n.includes(cn)) score = 2;
     else {
       const tokens = n.split(" ");

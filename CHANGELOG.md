@@ -222,6 +222,45 @@ Copy edits across the site pages and the README, and in the licence wording
 at `/v1/sources` and in the `license` field of ECB, BIS, DBnomics and peg
 citations. No figure, identifier or behaviour changed.
 
+Fixed on 16 December 2026, after an audit of the live service.
+
+- IMF figures now say which fiscal year they mean, for the 28 economies whose
+  IMF metadata states a fiscal-year basis. The IMF's 2024 is FY2023/24 for
+  Barbados and FY2024/25 for Jamaica. The note appears on IMF series, on
+  snapshots and in verification explanations.
+- The euro area, the European Union and the world now resolve in the IMF's
+  current data under the IMF's own group codes.
+- `country_snapshot` fills growth and the current account from the IMF when the
+  World Bank answers with no value, and says so. A World Bank outage is still
+  reported as an outage.
+- `fx_convert` refuses a future date that needs an ECB rate, with
+  `out_of_range`. A near date used to return an old rate and a further one an
+  error to retry. An outage met on the way to a future date is no longer
+  reported as something to retry. The current year is labelled a year-to-date
+  average with its first and last trading day.
+- An annual average of ECB rates no longer includes the last rate of the year
+  before. Every year since 2000 had carried one such day, so past annual
+  averages move slightly. For 2025, EUR to USD goes from 1.12962734 to 1.12998314.
+- The revision check on a World Economic Outlook figure compares with the edition
+  before the one served. Inside an IMF release month it had looked one edition
+  too far back. Years before 1980 are not checked, because the World Economic
+  Outlook starts there.
+- Country names written with "&" resolve, and a one-letter typo in a longer
+  name lists the closest countries.
+- GDP growth for Anguilla and Montserrat points at the Eastern Caribbean Central
+  Bank's series. Neither is asked of the World Bank, which covers neither, so a
+  World Bank outage no longer turns a known gap into a slow error.
+- A Caribbean table id with no row skips a discontinued first row when a later
+  one carries the same label. The Barbados inflation table had served a series
+  that ends in 2001. Repeated rows are listed with their position and span.
+- `search` returns Eastern Caribbean and Barbados central bank series, and
+  `fetch` accepts their ids.
+- `compare_sources` carries each source's own notes, names two WEO rows as one
+  source, says when there is only one source, and refuses a period it cannot
+  read, such as a fiscal year.
+- The lab's `revision_records` names where each indicator's current edition is
+  served.
+
 ## 1.17.0
 
 `stale_primary` and `stale_latest` no longer repeat each other. Until now,

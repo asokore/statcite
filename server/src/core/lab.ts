@@ -31,7 +31,7 @@ import type { Ctx } from "./types.ts";
 import { ToolError, today } from "./types.ts";
 import { resolveCountry, suggestCountries, type Country } from "./countries.ts";
 import { getIndicatorDef } from "./indicators.ts";
-import { asOfCapableIndicators, dbnomicsCodeForEdition, olderSubjectCodeDetail, IMF_VINTAGE_FLOWS, imfVintageLabel, weoCountryCode } from "./series.ts";
+import { asOfCapableIndicators, wbIsPrimarySource, dbnomicsCodeForEdition, olderSubjectCodeDetail, IMF_VINTAGE_FLOWS, imfVintageLabel, weoCountryCode } from "./series.ts";
 import { retrievedVia } from "./citations.ts";
 import { stripControls } from "./text.ts";
 import { SOURCES } from "./sources.ts";
@@ -314,6 +314,20 @@ function labIndicator(tool: string, indicatorInput: string): LabIndicator {
     );
   }
   return def as LabIndicator;
+}
+
+/** Where the current WEO edition is served. Only two of the six indicators are
+ * WEO first in get_indicator, so one sentence for all of them sent agents to a
+ * World Bank or Fiscal Monitor figure. */
+export function currentEditionNote(def: LabIndicator): string {
+  const [code, dataset] = def.datamapper ?? [];
+  if (dataset === "FM") {
+    return "get_indicator on /mcp serves the IMF Fiscal Monitor for this indicator, a different IMF database, so its figure can differ from the WEO editions listed here.";
+  }
+  if (wbIsPrimarySource(def) && code) {
+    return `The current edition is served by get_series on /mcp with series_id 'imf/${code}' and the country. get_indicator answers with the World Bank first.`;
+  }
+  return "The current edition is also served live by get_indicator on /mcp.";
 }
 
 /** What one edition's upstream read gave: its series, or why it has none.
@@ -604,7 +618,7 @@ export async function revisionRecords(ctx: Ctx, indicatorInput: string, countryI
     notes: [
       `One record per April and October WEO edition from ${FIRST_REACHABLE_EDITION} to ${newest}. Each value is as that edition published it, with its own citation. Missing editions are listed with the reason and are never filled from another edition.`,
       "The record lists published values and carries no score. method_rules defines edition, first release, the actual or projection boundary and the base-year flag used here.",
-      "The current edition is also served live by get_indicator on /mcp. An edition with no dated vintage StatCite can reach is listed as missing here.",
+      `${currentEditionNote(def)} An edition with no dated vintage StatCite can reach is listed as missing here.`,
       "Each record's source names its block in sources, which states the licence, terms and attribution format once for every value from that source. Citations carry no export_formats.",
     ],
   };

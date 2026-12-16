@@ -23,8 +23,11 @@ export function previousWeoEdition(edition: string): string {
 
 /** Human label for the next expected WEO release after `now` — "expected"
  * phrasing only; the IMF announces exact dates, this is the calendar rule. */
-export function nextExpectedWeoEditionLabel(now: Date = new Date()): string {
-  const cur = expectedWeoEdition(now);
+export function nextExpectedWeoEditionLabel(now: Date = new Date(), served?: string): string {
+  // Inside a release month the IMF can already serve the edition this calendar
+  // still expects. The newer of the two decides what comes next.
+  const expected = expectedWeoEdition(now);
+  const cur = served && served > expected ? served : expected;
   const m = cur.match(/^(\d{4})-(04|10)$/)!;
   return m[2] === "10" ? `April ${parseInt(m[1], 10) + 1}` : `October ${m[1]}`;
 }
