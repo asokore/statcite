@@ -88,6 +88,7 @@ async function readCapped(res: Response, maxBytes: number, url: string): Promise
     }
     chunks.push(value);
   }
+  if (chunks.length === 1) return new TextDecoder().decode(chunks[0]);
   const buf = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) {

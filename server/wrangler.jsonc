@@ -5,6 +5,11 @@
   "name": "statcite",
   "main": "src/index.ts",
   "compatibility_date": "2026-06-01",
+  // Less code to load and compile on a new isolate, inside the Free plan's CPU
+  // limit. The source maps keep crash traces readable.
+  "minify": true,
+  "keep_names": false,
+  "upload_source_maps": true,
   "assets": {
     "directory": "../site",
     "binding": "ASSETS",

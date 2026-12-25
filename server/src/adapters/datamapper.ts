@@ -17,6 +17,7 @@
 //     full precision.
 
 import { fetchJson, hostStateOf, memoFetchJson, ShapeError, UpstreamError } from "../core/upstream.ts";
+import { byText } from "../core/text.ts";
 import { ToolError } from "../core/types.ts";
 import type { Ctx, Observation } from "../core/types.ts";
 import { expectedWeoEdition } from "../core/weo-calendar.ts";
@@ -168,6 +169,26 @@ export async function fetchDataMapperMetadata(
   }
 }
 
+/** The last year any economy has in a payload. One payload holds every economy,
+ * and a batch reads it once for each claim, so the answer is kept beside it.
+ * Payloads are never changed after they are parsed. */
+const horizons = new WeakMap<object, number>();
+
+function horizonOf(values: Record<string, Record<string, unknown>>): number {
+  const known = horizons.get(values);
+  if (known !== undefined) return known;
+  let horizonYear = 0;
+  for (const iso of Object.keys(values)) {
+    if (!iso) continue;
+    for (const y of Object.keys(values[iso])) {
+      const n = parseInt(y, 10);
+      if (Number.isFinite(n) && n > horizonYear) horizonYear = n;
+    }
+  }
+  horizons.set(values, horizonYear);
+  return horizonYear;
+}
+
 export async function fetchDataMapperSeries(
   ctx: Ctx,
   code: string,
@@ -200,14 +221,7 @@ export async function fetchDataMapperSeries(
   }
 
   const values = (data as { values: Record<string, Record<string, Record<string, number | null>>> }).values[code];
-  let horizonYear = 0;
-  for (const iso of Object.keys(values)) {
-    if (!iso) continue;
-    for (const y of Object.keys(values[iso])) {
-      const n = parseInt(y, 10);
-      if (Number.isFinite(n) && n > horizonYear) horizonYear = n;
-    }
-  }
+  const horizonYear = horizonOf(values);
 
   const dmCountry = COUNTRY_ALIASES[countryIso3] ?? countryIso3;
   const countrySeries = values[dmCountry];
@@ -222,7 +236,7 @@ export async function fetchDataMapperSeries(
 
   const observations: Observation[] = Object.entries(countrySeries)
     .map(([period, value]) => ({ period, value: typeof value === "number" ? value : null }))
-    .sort((a, b) => a.period.localeCompare(b.period));
+    .sort((a, b) => byText(a.period, b.period));
 
   const metaTable = await fetchDataMapperMetadata(ctx);
   const entry = metaTable?.[code];

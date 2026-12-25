@@ -2,6 +2,7 @@
 // Canonical host is api.frankfurter.dev (the .app host 301-redirects).
 
 import { fetchJson } from "../core/upstream.ts";
+import { byText } from "../core/text.ts";
 import { ToolError } from "../core/types.ts";
 
 const BASE = "https://api.frankfurter.dev/v1";
@@ -63,7 +64,7 @@ export async function getEcbAnnualAverage(
   // that day is all there is.
   const dated = Object.entries(data.rates ?? {})
     .filter(([day, d]) => day.startsWith(`${year}-`) && typeof d[symbol] === "number")
-    .sort(([a], [b]) => a.localeCompare(b));
+    .sort(([a], [b]) => byText(a, b));
   const values = dated.map(([, d]) => d[symbol]);
   if (values.length === 0) {
     throw new ToolError(

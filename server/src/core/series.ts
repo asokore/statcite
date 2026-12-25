@@ -20,7 +20,7 @@ import { eccbRelated } from "./eccb-related.ts";
 export { expectedWeoEdition } from "./weo-calendar.ts";
 import { expectedWeoEdition } from "./weo-calendar.ts";
 import { imfYearBasisNote } from "./imf-year-basis.ts";
-import { quoteInput } from "./text.ts";
+import { formatNumber, quoteInput } from "./text.ts";
 import { withLimitations, STALE_YEARS } from "./limitations.ts";
 
 /**
@@ -62,7 +62,9 @@ export interface SeriesOpts {
    * series is never judged by this: what it lacks, the source does not publish. */
   needs?: (obs: Observation[]) => boolean;
   /** An extra the caller can do without, such as the previous edition behind a
-   * mismatch: no stored copy, and no request to a source that has failed out. */
+   * mismatch: no stored copy, and no request to a source that has failed out.
+   * Only previousEditionObservations sets it, because an IMF result read this
+   * way carries no citation. */
   optional?: boolean;
 }
 
@@ -1171,11 +1173,20 @@ async function indicatorFromImfVintage(
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true, hostState: hostStateOf(ctx), skipSpent: opts.optional });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: !opts.optional, hostState: hostStateOf(ctx), skipSpent: opts.optional });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
   const { flowId } = imfVintageLabel(flow);
+  const bare = {
+    series_id: `imf-sdmx/${flowId}/${key}`,
+    name: def.label,
+    country: { iso3: country.iso3, name: country.name },
+    unit: def.unit,
+    observations: s.observations,
+    notes: [],
+  };
+  if (opts.optional) return finishSeries(bare as Omit<SeriesResult, "citation"> as SeriesResult, opts);
   // The flow carries no per-observation status, so the edition year is the
   // boundary, exactly as on the DBnomics path. Without this the edition's
   // forecasts were returned as actuals.
@@ -1184,11 +1195,7 @@ async function indicatorFromImfVintage(
   const latestActualNote = imfLatestActualNote(s.groupAttributes?.LATEST_ACTUAL_ANNUAL_DATA, edition);
   return finishSeries(
     {
-      series_id: `imf-sdmx/${flowId}/${key}`,
-      name: def.label,
-      country: { iso3: country.iso3, name: country.name },
-      unit: def.unit,
-      observations: s.observations,
+      ...bare,
       citation: imfVintageCitation(ctx, { flow, key, seriesName: `${def.label}, ${country.name}`, apiUrl: s.apiUrl }),
       notes: [
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
@@ -1199,6 +1206,21 @@ async function indicatorFromImfVintage(
     },
     opts,
   );
+}
+
+/** One dated edition's figures and nothing else, for the revision check behind a
+ * mismatch. A batch can ask fifteen times, and it reads only the numbers, so on
+ * the IMF path no citation or notes are built and the attributes, over half of
+ * the reply, are not asked for. An `as_of` lookup of the same series does ask
+ * for them, so the two do not share a cached reply. */
+export async function previousEditionObservations(
+  ctx: Ctx,
+  def: IndicatorDef,
+  country: Country,
+  edition: string,
+  opts: Pick<SeriesOpts, "start" | "end">,
+): Promise<Observation[]> {
+  return (await getIndicatorAtEdition(ctx, def, country, edition, { ...opts, optional: true })).observations;
 }
 
 export async function getIndicatorAsOf(
@@ -1703,7 +1725,8 @@ export async function searchIndicators(ctx: Ctx, query: string, opts: { includeD
           id: `dbnomics/${d.providerCode}/${d.datasetCode}`,
           title: `${d.providerName}: ${d.datasetName}`,
           description:
-            `${d.nbSeries.toLocaleString("en-US")} series. Browse, then fetch one with ` +
+            (typeof d.nbSeries === "number" ? `${formatNumber(d.nbSeries, 0)} series. ` : "") +
+            "Browse, then fetch one with " +
             (ctx.surface === "rest"
               ? `GET /v1/series?id=dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE`
               : `get_series('dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE')`),

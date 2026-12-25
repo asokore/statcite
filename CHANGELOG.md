@@ -5,6 +5,40 @@ Releases are tagged `v<version>` from this file's entries. History before
 1.5.0 is reconstructed from HANDOFF.md and the git log, and dates are deploy
 dates.
 
+## 1.18.1
+
+Deployed 25 December 2026.
+
+Less CPU time for each request, with the same verdicts, figures and citations
+while the sources answer.
+Measured on Cloudflare with `verify_claims` batches of 15 wrong claims, seven
+batches for each indicator, each sent to both versions: government debt went from
+a median of 40 ms to 20 ms, and GDP growth from 38 ms to 36 ms. Both are still
+above the 10 ms the Workers Free plan states, and no request was cut off. What is
+left is a little over 1 ms for each reply read from a source.
+
+- Year labels were sorted with `localeCompare`, which loads the language
+  collation tables on first use. They are now compared as plain text.
+- Each number in an explanation built its own `Intl` formatter. `formatNumber`
+  writes the same text without one. It gave the same characters as `Intl` for
+  1.6 million numbers.
+- The last year in an IMF DataMapper payload was worked out again for every
+  claim, from every year of every economy. It is now worked out once for each
+  payload.
+- The check of a mismatch against the previous World Economic Outlook edition
+  reads only the figures. It asked the IMF for attributes it did not use, over
+  half of each reply, and built a citation that was thrown away. It no longer
+  shares a cached IMF reply with an `as_of` claim, so while the IMF is failing
+  either one can miss a reply the other had read.
+- The deployed Worker is minified.
+
+A dataset DBnomics lists without a series count is shown without one.
+
+The Claude skill now names the BIS and the two Caribbean central banks, and says
+how to report a stored copy. Its worked example gave the wrong verdict: 4.5
+against 4.116 is a `mismatch`, so the example now uses 4.3, which is `close`. It
+also explains the `cannot_verify` that points to a related central bank series.
+
 ## 1.18.0
 
 Deployed 25 December 2026.

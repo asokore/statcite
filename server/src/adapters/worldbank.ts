@@ -3,6 +3,7 @@
 
 import { copyDateOf, type CopyStore } from "../core/copies.ts";
 import { fetchJson } from "../core/upstream.ts";
+import { byText } from "../core/text.ts";
 import { ToolError } from "../core/types.ts";
 import type { Observation } from "../core/types.ts";
 
@@ -150,7 +151,7 @@ export async function fetchWbSeries(
       { indicator: indicatorId, country: countryCode, no_published_data: true },
     );
   }
-  const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = [...rows].sort((a, b) => byText(a.date, b.date));
   return {
     indicatorId: sorted[0].indicator.id,
     indicatorName: sorted[0].indicator.value,
@@ -199,6 +200,6 @@ export async function fetchWbMulti(
     }
     s.observations.push({ period: r.date, value: r.value });
   }
-  for (const s of out.values()) s.observations.sort((a, b) => a.period.localeCompare(b.period));
+  for (const s of out.values()) s.observations.sort((a, b) => byText(a.period, b.period));
   return out;
 }

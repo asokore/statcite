@@ -3,8 +3,9 @@
 
 import type { Citation, Ctx, Observation } from "./types.ts";
 import { ToolError, isBankFutureNote } from "./types.ts";
-import { findPeriod, getIndicator, getIndicatorAsOf, getIndicatorAtEdition, requireCountry, servedWeoEdition } from "./series.ts";
+import { findPeriod, getIndicator, getIndicatorAsOf, previousEditionObservations, requireCountry, servedWeoEdition } from "./series.ts";
 import { isTransientUpstreamError, UpstreamError } from "./upstream.ts";
+import { formatNumber } from "./text.ts";
 import { getSeries } from "./series.ts";
 import { getIndicatorDef } from "./indicators.ts";
 import { imfFiscalYearOf } from "./imf-year-basis.ts";
@@ -384,8 +385,8 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
     const v = obs.find((o) => o.period === String(year + offset))?.value;
     if (
       v != null &&
-      judge(p.claimed_value, v, percentKind, p).verdict === "match" &&
-      Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official)
+      Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official) &&
+      judge(p.claimed_value, v, percentKind, p).verdict === "match"
     ) {
       diagnostics.push(`The claimed value matches the ${year + offset} figure (${fmt(v)}), the year may be misattributed.`);
     }
@@ -464,12 +465,11 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
         // Its own source is down, and the calls this would cost belong to the
         // other claims in the batch.
         if (result.stored_copy) throw new UpstreamError("Not looked up, because the official figure is a stored copy", "");
-        const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
+        const prev = await previousEditionObservations(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
           end: String(year + 1),
-          optional: true,
         });
-        const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
+        const prevObs = prev.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
         const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
         const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
@@ -589,7 +589,7 @@ export function scaleDiagnostics(claimed: number, official: number): string[] {
     const larger = within(ratio, factor, 0.02) || roundsTo(official * factor);
     const smaller = within(ratio, 1 / factor, 0.02) || roundsTo(official / factor);
     if (larger || smaller) {
-      out.push(`The claimed value is ~${factor.toLocaleString("en-US")}× ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
+      out.push(`The claimed value is ~${formatNumber(factor, 0)}× ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
     }
   }
   return out;
@@ -746,6 +746,5 @@ export function judge(
 }
 
 function fmt(v: number): string {
-  if (Math.abs(v) >= 1e6) return v.toLocaleString("en-US", { maximumFractionDigits: 0 });
-  return v.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  return formatNumber(v, Math.abs(v) >= 1e6 ? 0 : 4);
 }

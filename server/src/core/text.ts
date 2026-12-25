@@ -64,6 +64,46 @@ export function promptArgText(value: unknown, max: number): string | null {
   return s.length > max ? null : s;
 }
 
+/**
+ * Order two period labels, dates or codes, for Array.sort.
+ *
+ * Not localeCompare. It loads the language collation tables on first use, which
+ * took about 20 ms on a new process against the 10 ms of CPU time the Free plan
+ * states for a whole request. The labels are digits, "-" and capital letters, or
+ * one of two lower-case words, and there both give the same order. They part
+ * where "_" or mixed case occurs, so this is not a general replacement.
+ */
+export function byText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * A number written as toLocaleString("en-US", { maximumFractionDigits }) writes
+ * it, character for character, without building an Intl formatter on each call.
+ * A batch of fifteen claims made about 30 of those.
+ *
+ * It rounds the shortest decimal form half away from zero, as Intl does.
+ * toFixed rounds the exact binary value and differs: 1.005 to two places gives
+ * "1.01" here and "1.00" there.
+ */
+export function formatNumber(v: number, maxDecimals: number): string {
+  const size = Math.abs(v);
+  let digits = String(size);
+  // Below 1e-6 String() writes an exponent, and five places or fewer round it to 0.
+  if (size < 1e-6 && maxDecimals <= 5) digits = "0";
+  else if (!/^[\d.]+$/.test(digits)) return v.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
+  let [whole, part = ""] = digits.split(".");
+  if (part.length > maxDecimals) {
+    const kept = BigInt(whole + part.slice(0, maxDecimals)) + (part[maxDecimals] >= "5" ? 1n : 0n);
+    const s = String(kept).padStart(maxDecimals + 1, "0");
+    whole = s.slice(0, s.length - maxDecimals);
+    part = s.slice(s.length - maxDecimals);
+  }
+  part = part.replace(/0+$/, "");
+  const sign = v < 0 || Object.is(v, -0) ? "-" : "";
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + (part && `.${part}`);
+}
+
 /** An https URL, or undefined. Anything else (http, javascript:, data:, garbage) is dropped. */
 export function httpsUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;

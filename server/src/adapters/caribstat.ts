@@ -37,7 +37,7 @@
 // never the bank's (core/citations.ts, eccbStamplessNotice).
 
 import { fetchJson } from "../core/upstream.ts";
-import { quoteInput, cleanLabel, httpsUrl } from "../core/text.ts";
+import { byText, quoteInput, cleanLabel, httpsUrl } from "../core/text.ts";
 import { ToolError, bankFutureNote } from "../core/types.ts";
 import type { Observation } from "../core/types.ts";
 
@@ -670,7 +670,7 @@ export function reviewNotice(
   const newer = reviews
     .filter((r) => r.bank === series.provider && r.geography === series.iso3 && r.covers_to > answered)
     .filter((r) => monthCount(r.covers_to) - monthCount(month) <= REVIEW_REACH_MONTHS)
-    .sort((a, b) => b.kind.localeCompare(a.kind));
+    .sort((a, b) => byText(b.kind, a.kind));
   if (newer.length === 0) return undefined;
   const named = newer.map((r) => `"${r.title}" (posted ${r.posted}, ${r.url})`).join(" and ");
   return `This series ends at ${lastPeriod}. ${series.source} has posted ${named}, which may hold newer figures. StatCite does not serve figures from ${newer.length > 1 ? "these publications" : "that publication"}.`;

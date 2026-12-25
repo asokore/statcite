@@ -1076,6 +1076,7 @@ async function readCapped(res, maxBytes, url) {
     }
     chunks.push(value);
   }
+  if (chunks.length === 1) return new TextDecoder().decode(chunks[0]);
   const buf = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) {
@@ -1438,6 +1439,50 @@ function isTransientUpstreamError(e) {
   return true;
 }
 
+// ../server/src/core/text.ts
+function quoteInput(value, max = 80) {
+  const s = String(value ?? "");
+  const cut = s.length > max ? s.slice(0, max) : s;
+  const escaped = JSON.stringify(cut).slice(1, -1);
+  return s.length > max ? `${escaped}...` : escaped;
+}
+var CONTROL_RUN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g;
+function stripControls(value) {
+  return typeof value === "string" ? value.replace(CONTROL_RUN, " ") : value;
+}
+function cleanLabel(value, max = 300) {
+  const s = stripControls(String(value ?? "")).trim();
+  return s.length > max ? `${s.slice(0, max - 3)}...` : s;
+}
+function byText(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function formatNumber(v, maxDecimals) {
+  const size = Math.abs(v);
+  let digits = String(size);
+  if (size < 1e-6 && maxDecimals <= 5) digits = "0";
+  else if (!/^[\d.]+$/.test(digits)) return v.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
+  let [whole, part = ""] = digits.split(".");
+  if (part.length > maxDecimals) {
+    const kept = BigInt(whole + part.slice(0, maxDecimals)) + (part[maxDecimals] >= "5" ? 1n : 0n);
+    const s = String(kept).padStart(maxDecimals + 1, "0");
+    whole = s.slice(0, s.length - maxDecimals);
+    part = s.slice(s.length - maxDecimals);
+  }
+  part = part.replace(/0+$/, "");
+  const sign = v < 0 || Object.is(v, -0) ? "-" : "";
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + (part && `.${part}`);
+}
+function httpsUrl(value) {
+  if (typeof value !== "string") return void 0;
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" ? u.href : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
 // ../server/src/adapters/worldbank.ts
 var BASE = "https://api.worldbank.org/v2";
 var NOT_WB_ECONOMIES = /* @__PURE__ */ new Set(["AIA", "MSR"]);
@@ -1513,7 +1558,7 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
       { indicator: indicatorId, country: countryCode, no_published_data: true }
     );
   }
-  const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = [...rows].sort((a, b) => byText(a.date, b.date));
   return {
     indicatorId: sorted[0].indicator.id,
     indicatorName: sorted[0].indicator.value,
@@ -1552,7 +1597,7 @@ async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
     }
     s.observations.push({ period: r.date, value: r.value });
   }
-  for (const s of out.values()) s.observations.sort((a, b) => a.period.localeCompare(b.period));
+  for (const s of out.values()) s.observations.sort((a, b) => byText(a.period, b.period));
   return out;
 }
 
@@ -1758,6 +1803,21 @@ async function fetchDataMapperMetadata(ctx) {
     return void 0;
   }
 }
+var horizons = /* @__PURE__ */ new WeakMap();
+function horizonOf(values) {
+  const known = horizons.get(values);
+  if (known !== void 0) return known;
+  let horizonYear = 0;
+  for (const iso of Object.keys(values)) {
+    if (!iso) continue;
+    for (const y of Object.keys(values[iso])) {
+      const n = parseInt(y, 10);
+      if (Number.isFinite(n) && n > horizonYear) horizonYear = n;
+    }
+  }
+  horizons.set(values, horizonYear);
+  return horizonYear;
+}
 async function fetchDataMapperSeries(ctx, code, dataset, countryIso3, now = /* @__PURE__ */ new Date()) {
   const url = `${BASE4}/${encodeURIComponent(code)}`;
   const ttl = isWithinReleaseWindow(now) ? RELEASE_WINDOW_TTL_SECONDS : VALUES_TTL_SECONDS;
@@ -1778,14 +1838,7 @@ async function fetchDataMapperSeries(ctx, code, dataset, countryIso3, now = /* @
     throw e;
   }
   const values = data.values[code];
-  let horizonYear = 0;
-  for (const iso of Object.keys(values)) {
-    if (!iso) continue;
-    for (const y of Object.keys(values[iso])) {
-      const n = parseInt(y, 10);
-      if (Number.isFinite(n) && n > horizonYear) horizonYear = n;
-    }
-  }
+  const horizonYear = horizonOf(values);
   const dmCountry = COUNTRY_ALIASES[countryIso3] ?? countryIso3;
   const countrySeries = values[dmCountry];
   if (!countrySeries) {
@@ -1796,7 +1849,7 @@ async function fetchDataMapperSeries(ctx, code, dataset, countryIso3, now = /* @
       { code, country: countryIso3, no_published_data: true }
     );
   }
-  const observations = Object.entries(countrySeries).map(([period, value]) => ({ period, value: typeof value === "number" ? value : null })).sort((a, b) => a.period.localeCompare(b.period));
+  const observations = Object.entries(countrySeries).map(([period, value]) => ({ period, value: typeof value === "number" ? value : null })).sort((a, b) => byText(a.period, b.period));
   const metaTable = await fetchDataMapperMetadata(ctx);
   const entry = metaTable?.[code];
   let edition;
@@ -1815,31 +1868,6 @@ async function fetchDataMapperSeries(ctx, code, dataset, countryIso3, now = /* @
     metaApiUrl: METADATA_URL,
     humanUrl: `https://www.imf.org/external/datamapper/${encodeURIComponent(code)}@${dataset}/${encodeURIComponent(dmCountry)}`
   };
-}
-
-// ../server/src/core/text.ts
-function quoteInput(value, max = 80) {
-  const s = String(value ?? "");
-  const cut = s.length > max ? s.slice(0, max) : s;
-  const escaped = JSON.stringify(cut).slice(1, -1);
-  return s.length > max ? `${escaped}...` : escaped;
-}
-var CONTROL_RUN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g;
-function stripControls(value) {
-  return typeof value === "string" ? value.replace(CONTROL_RUN, " ") : value;
-}
-function cleanLabel(value, max = 300) {
-  const s = stripControls(String(value ?? "")).trim();
-  return s.length > max ? `${s.slice(0, max - 3)}...` : s;
-}
-function httpsUrl(value) {
-  if (typeof value !== "string") return void 0;
-  try {
-    const u = new URL(value);
-    return u.protocol === "https:" ? u.href : void 0;
-  } catch {
-    return void 0;
-  }
 }
 
 // ../server/src/core/citations.ts
@@ -2563,7 +2591,7 @@ function reviewNotice(reviews, series) {
   if (end === void 0) return void 0;
   const { month, annual } = end;
   const answered = annual ? `${Number(month.slice(0, 4)) + 1}-11` : month;
-  const newer = reviews.filter((r) => r.bank === series.provider && r.geography === series.iso3 && r.covers_to > answered).filter((r) => monthCount(r.covers_to) - monthCount(month) <= REVIEW_REACH_MONTHS).sort((a, b) => b.kind.localeCompare(a.kind));
+  const newer = reviews.filter((r) => r.bank === series.provider && r.geography === series.iso3 && r.covers_to > answered).filter((r) => monthCount(r.covers_to) - monthCount(month) <= REVIEW_REACH_MONTHS).sort((a, b) => byText(b.kind, a.kind));
   if (newer.length === 0) return void 0;
   const named = newer.map((r) => `"${r.title}" (posted ${r.posted}, ${r.url})`).join(" and ");
   return `This series ends at ${lastPeriod}. ${series.source} has posted ${named}, which may hold newer figures. StatCite does not serve figures from ${newer.length > 1 ? "these publications" : "that publication"}.`;
@@ -3868,21 +3896,26 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true, hostState: hostStateOf(ctx), skipSpent: opts.optional });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: !opts.optional, hostState: hostStateOf(ctx), skipSpent: opts.optional });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
   const { flowId } = imfVintageLabel(flow);
+  const bare = {
+    series_id: `imf-sdmx/${flowId}/${key}`,
+    name: def.label,
+    country: { iso3: country.iso3, name: country.name },
+    unit: def.unit,
+    observations: s.observations,
+    notes: []
+  };
+  if (opts.optional) return finishSeries(bare, opts);
   const projNote = weoProjectionNote(`WEO:${edition}`, s.observations);
   markWeoProjections(`WEO:${edition}`, s.observations);
   const latestActualNote = imfLatestActualNote(s.groupAttributes?.LATEST_ACTUAL_ANNUAL_DATA, edition);
   return finishSeries(
     {
-      series_id: `imf-sdmx/${flowId}/${key}`,
-      name: def.label,
-      country: { iso3: country.iso3, name: country.name },
-      unit: def.unit,
-      observations: s.observations,
+      ...bare,
       citation: imfVintageCitation(ctx, { flow, key, seriesName: `${def.label}, ${country.name}`, apiUrl: s.apiUrl }),
       notes: [
         `Served from the IMF's own dated vintage dataflow (${flowId}) rather than an aggregator, so it reflects the ${edition} edition exactly as the IMF published it.`,
@@ -3893,6 +3926,9 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
     },
     opts
   );
+}
+async function previousEditionObservations(ctx, def, country, edition, opts) {
+  return (await getIndicatorAtEdition(ctx, def, country, edition, { ...opts, optional: true })).observations;
 }
 async function getIndicatorAsOf(ctx, key, countryInput, asOfDate, opts = {}) {
   const def = getIndicatorDef(key);
@@ -4227,7 +4263,7 @@ async function searchIndicators(ctx, query, opts = {}) {
           type: "dbnomics_dataset",
           id: `dbnomics/${d.providerCode}/${d.datasetCode}`,
           title: `${d.providerName}: ${d.datasetName}`,
-          description: `${d.nbSeries.toLocaleString("en-US")} series. Browse, then fetch one with ` + (ctx.surface === "rest" ? `GET /v1/series?id=dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE` : `get_series('dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE')`),
+          description: (typeof d.nbSeries === "number" ? `${formatNumber(d.nbSeries, 0)} series. ` : "") + "Browse, then fetch one with " + (ctx.surface === "rest" ? `GET /v1/series?id=dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE` : `get_series('dbnomics/${d.providerCode}/${d.datasetCode}/SERIES_CODE')`),
           url: d.url
         });
       }
@@ -4589,7 +4625,7 @@ async function getEcbAnnualAverage(base, symbol, year, yearInProgress = false) {
   }
   const apiUrl = `${BASE5}/${year}-01-01..${year}-12-31?base=${encodeURIComponent(base)}&symbols=${encodeURIComponent(symbol)}`;
   const data = await fetchJson(apiUrl, { ttlSeconds: yearInProgress ? 3600 : 604800 });
-  const dated = Object.entries(data.rates ?? {}).filter(([day, d]) => day.startsWith(`${year}-`) && typeof d[symbol] === "number").sort(([a], [b]) => a.localeCompare(b));
+  const dated = Object.entries(data.rates ?? {}).filter(([day, d]) => day.startsWith(`${year}-`) && typeof d[symbol] === "number").sort(([a], [b]) => byText(a, b));
   const values = dated.map(([, d]) => d[symbol]);
   if (values.length === 0) {
     throw new ToolError(
@@ -5402,7 +5438,7 @@ async function verifyStatCore(ctx, p, seen) {
   }
   for (const offset of [-2, -1, 1, 2]) {
     const v = obs.find((o) => o.period === String(year + offset))?.value;
-    if (v != null && judge(p.claimed_value, v, percentKind, p).verdict === "match" && Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official)) {
+    if (v != null && Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official) && judge(p.claimed_value, v, percentKind, p).verdict === "match") {
       diagnostics.push(`The claimed value matches the ${year + offset} figure (${fmt(v)}), the year may be misattributed.`);
     }
   }
@@ -5440,12 +5476,11 @@ async function verifyStatCore(ctx, p, seen) {
       const nextLabel = nextExpectedWeoEditionLabel(nowDate, served);
       try {
         if (result.stored_copy) throw new UpstreamError("Not looked up, because the official figure is a stored copy", "");
-        const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
+        const prev = await previousEditionObservations(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
-          end: String(year + 1),
-          optional: true
+          end: String(year + 1)
         });
-        const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
+        const prevObs = prev.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
         const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
         const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
@@ -5529,7 +5564,7 @@ function scaleDiagnostics(claimed, official) {
     const larger = within(ratio, factor, 0.02) || roundsTo(official * factor);
     const smaller = within(ratio, 1 / factor, 0.02) || roundsTo(official / factor);
     if (larger || smaller) {
-      out.push(`The claimed value is ~${factor.toLocaleString("en-US")}\xD7 ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
+      out.push(`The claimed value is ~${formatNumber(factor, 0)}\xD7 ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
     }
   }
   return out;
@@ -5630,8 +5665,7 @@ function judge(claimed, official, percentKind, p) {
   return { verdict: "mismatch", why: `relative difference ${(relDiff * 100).toFixed(1)}%` };
 }
 function fmt(v) {
-  if (Math.abs(v) >= 1e6) return v.toLocaleString("en-US", { maximumFractionDigits: 0 });
-  return v.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  return formatNumber(v, Math.abs(v) >= 1e6 ? 0 : 4);
 }
 
 // ../server/src/core/sources.ts

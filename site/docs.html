@@ -75,7 +75,7 @@ li{margin:4px 0}
   }
  },
  "programmingModel": "REST",
- "assemblyVersion": "1.18.0",
+ "assemblyVersion": "1.18.1",
  "about": {
   "@type": "SoftwareApplication",
   "@id": "https://statcite.com/#app"
@@ -341,6 +341,7 @@ GET /health</pre>
 
   <h2 id="changelog">10. Changelog</h2>
   <ul>
+    <li><strong>1.18.1</strong>: Less processor time for each request, most of all for <code>verify_claims</code> batches that read IMF data. Verdicts, figures and citations are unchanged while the sources answer.</li>
     <li><strong>1.18.0</strong>: When a source does not answer, StatCite can serve the last copy it read from it, at most seven days old. The result carries <code>stored_copy</code>, a limitation of the same name and a note, and the citation is dated by the day the copy was read. It is served after two requests to the source failed, when the source has not answered within 8 seconds, or when it has already failed three times in the same request. A slow answer can still refresh the copy. A result built on a copy is never kept in shared caches. Copies cover the World Bank, BIS, ECB and DBnomics series, and are held per Cloudflare data centre, so one may be missing. A World Bank request that is slow is now left running for up to 25 seconds instead of being cut off and restarted. <code>/v1/status</code> now asks the World Bank for a data series, because the page it asked for before stayed available while the data did not.</li>
     <li><strong>1.17.0</strong>: <code>stale_latest</code> carries the age of a latest-only value. <code>stale_primary</code>, which fires beside it, now names the other registry sources StatCite did not query, read from a new <code>stale_primary_unqueried</code> field, and leaves the gap to <code>stale_latest</code>.</li>
     <li><strong>1.16.0</strong>: Two codes join the <code>limitations</code> list. <code>stale_latest</code> marks a latest-only value more than 3 years older than the year it was retrieved, from any source, so a single-source series such as the Gini index is covered. Ordinary lags of 1 or 2 years never fire it. <code>outturn_unconfirmed</code> marks IMF values before the projection boundary StatCite infers, because the IMF data StatCite reads does not mark which years are outturns and which are staff estimates.</li>

@@ -24,7 +24,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleRequest, type Env } from "../src/index.ts";
 import { _clearMemCache } from "../src/core/upstream.ts";
-import { IMF_VINTAGE_FLOWS, imfLatestActualNote, weoCountryCode } from "../src/core/series.ts";
+import { IMF_VINTAGE_FLOWS, imfLatestActualNote, previousEditionObservations, requireCountry, weoCountryCode } from "../src/core/series.ts";
+import { getIndicatorDef } from "../src/core/indicators.ts";
 
 /** Real IMF SDMX 3.0 shape: `data` envelope, `structures` array, string obs
  * values, and periods keyed by `value` (NOT `id`). */
@@ -422,6 +423,25 @@ test("a dated group figure is requested under the IMF code and says whose aggreg
     assert.equal(body.verdict, "match", JSON.stringify(body));
     assert.ok(calls.some((u) => u.includes("/G163.NGDP_RPCH.A")), calls.join(" "));
     assert.ok(body.notes.some((n: string) => /^This is the IMF's own figure for the group it names Euro area/.test(n)), JSON.stringify(body.notes));
+  } finally {
+    globalThis.fetch = prev;
+    _clearMemCache();
+  }
+});
+
+test("the revision check asks the IMF for figures only, in the window it needs", async () => {
+  const calls: string[] = [];
+  const prev = globalThis.fetch;
+  _clearMemCache();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calls.push(String(input instanceof Request ? input.url : input));
+    return new Response(imfVintageBody(["2021", "2022", "2023", "2024", "2025"], ["5.8", "1.9", "2.9", "2.8", "2.0"]), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const obs = await previousEditionObservations({ baseUrl: "https://statcite.test" }, getIndicatorDef("gdp_growth")!, requireCountry("USA"), "2025-10", { start: "2022", end: "2024" });
+    assert.deepEqual(obs.map((o) => [o.period, o.value]), [["2022", 1.9], ["2023", 2.9], ["2024", 2.8]]);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /WEO_2025_OCT_VINTAGE\/1\.0\.0\/USA\.NGDP_RPCH\.A\?format=sdmx-json$/);
   } finally {
     globalThis.fetch = prev;
     _clearMemCache();

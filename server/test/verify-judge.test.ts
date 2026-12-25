@@ -236,4 +236,9 @@ test("the adjacent-year diagnostic only fires when the neighbour fits BETTER", a
     claimed_value: 7.5,
   });
   assert.ok(misfiled.diagnostics.some((d) => /matches the 2021 figure/.test(d)), JSON.stringify(misfiled.diagnostics));
+
+  // Nearer to the neighbour, and still nowhere near it.
+  const neither = await verifyStat(ctx, { indicator: "dbnomics/IMF/FLAT:latest/FLAT.Q", period: "2022", claimed_value: 20 });
+  assert.equal(neither.verdict, "mismatch");
+  assert.deepEqual(neither.diagnostics.filter((d) => /may be misattributed/.test(d)), []);
 });
