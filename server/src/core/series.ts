@@ -1,6 +1,8 @@
 // Series orchestration: friendly indicators with source fallback, raw series ids,
 // and cross-source search.
 
+import { citeCtx } from "./types.ts";
+import { storedCopyNote } from "./copies.ts";
 import type { Citation, Ctx, ErrorCode, IndicatorDef, Observation, SeriesResult } from "./types.ts";
 import { ToolError, bankFutureNote, isBankFutureNote, nowIso } from "./types.ts";
 import { integratedTerritoryNote, INTEGRATED_TERRITORIES, resolveCountry, suggestCountries, type Country } from "./countries.ts";
@@ -13,7 +15,7 @@ import { fetchDataMapperSeries, fetchDataMapperMetadata, computeBoundaryYear, pa
 import { worldBankCitation, dbnomicsCitation, fredCitation, imfDataMapperCitation, sdmxCitation, caribstatCitation } from "./citations.ts";
 import { fetchSdmxSeries, BIS_POLICY_RATE_AREAS } from "../adapters/sdmx.ts";
 import { fetchBankReviews, fetchCaribstatSeries, inferFrequency, reviewNotice, searchCaribstat, searchUnctadGap, CARIBSTAT_ENABLED } from "../adapters/caribstat.ts";
-import { isTransientUpstreamError, NoSeriesForKeyError, UpstreamError, hostStateOf } from "./upstream.ts";
+import { copyFallsShort, isTransientUpstreamError, NoSeriesForKeyError, UpstreamError, hostStateOf } from "./upstream.ts";
 import { eccbRelated } from "./eccb-related.ts";
 export { expectedWeoEdition } from "./weo-calendar.ts";
 import { expectedWeoEdition } from "./weo-calendar.ts";
@@ -55,6 +57,21 @@ export interface SeriesOpts {
    * otherwise return different values from different statistical sources when the
    * primary has a transient outage. */
   strictSource?: boolean;
+  /** What the caller will read out of the series. A stored copy without it is
+   * passed over as the outage it is, so the next source is asked instead. A live
+   * series is never judged by this: what it lacks, the source does not publish. */
+  needs?: (obs: Observation[]) => boolean;
+  /** An extra the caller can do without, such as the previous edition behind a
+   * mismatch: no stored copy, and no request to a source that has failed out. */
+  optional?: boolean;
+}
+
+/** The observation a period names: its own label, else the year for a plain year,
+ * else the first of a finer label it begins ("2024-05" for "2024-05-01"). */
+export function findPeriod(obs: Observation[], period: string, year: number): Observation | undefined {
+  const at = (label: string) => obs.find((o) => o.period === label && o.value != null);
+  return at(period) ?? (period.length > 4 ? undefined : at(String(year))) ??
+    (period.length >= 6 ? obs.find((o) => o.period.startsWith(`${period}-`) && o.value != null) : undefined);
 }
 
 export function requireCountry(input: string): Country {
@@ -134,6 +151,11 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
     obs = (outturns.length ? outturns : nonNull).slice(-1);
   } else if (opts.limit && opts.limit > 0 && obs.length > opts.limit) {
     obs = obs.slice(-opts.limit);
+  }
+  // Every message below, and a caller's own "no figure for that year", says what
+  // the source publishes. A copy cannot say that.
+  if (result.stored_copy && (obs.length === 0 || opts.needs?.(obs) === false)) {
+    throw copyFallsShort(result.series_id, result.citation.api_url ?? "");
   }
   if (obs.length === 0) {
     if (transform !== "none" && hadValuesBeforeTransform) {
@@ -250,9 +272,13 @@ function markWeoProjections(vintageTag: string, observations: Observation[]): vo
   }
 }
 
+/** What a result served from a stored copy must carry. Empty when the source answered. */
+const copyNotes = (source: string, at: Date | undefined): string[] => (at ? [storedCopyNote(source, at)] : []);
+const copyFlag = (at: Date | undefined): { stored_copy?: true } => (at ? { stored_copy: true } : {});
+
 async function indicatorFromWb(ctx: Ctx, def: IndicatorDef, country: Country, opts: SeriesOpts): Promise<SeriesResult> {
-  const wb = await fetchWbSeries(country.iso3, def.wb!, { countryUnverified: country.unverified, hostState: hostStateOf(ctx) });
-  const citation = worldBankCitation(ctx, {
+  const wb = await fetchWbSeries(country.iso3, def.wb!, { countryUnverified: country.unverified, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const citation = worldBankCitation(citeCtx(ctx, wb.copiedAt), {
     indicatorId: wb.indicatorId,
     indicatorName: wb.indicatorName,
     iso3: wb.countryIso3,
@@ -267,7 +293,8 @@ async function indicatorFromWb(ctx: Ctx, def: IndicatorDef, country: Country, op
     frequency: "annual",
     observations: wb.observations,
     citation,
-    notes: def.notes ? [def.notes] : [],
+    notes: [...(def.notes ? [def.notes] : []), ...copyNotes("The World Bank", wb.copiedAt)],
+    ...copyFlag(wb.copiedAt),
   };
   return finishSeries(result, opts);
 }
@@ -275,8 +302,8 @@ async function indicatorFromWb(ctx: Ctx, def: IndicatorDef, country: Country, op
 export async function indicatorFromDbnomics(ctx: Ctx, def: IndicatorDef, country: Country, opts: SeriesOpts): Promise<SeriesResult> {
   const [provider, dataset, template] = def.dbnomics!;
   const code = template.replace("{ISO3}", provider === "IMF" && dataset.startsWith("WEO:") ? weoCountryCode(country.iso3, "dbnomics") : country.iso3);
-  const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx) });
-  const citation = dbnomicsCitation(ctx, {
+  const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx), copies: opts.optional ? undefined : ctx.copies, skipSpent: opts.optional });
+  const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
     providerName: s.providerName,
     providerCode: s.providerCode,
     datasetCode: s.datasetCode,
@@ -285,7 +312,7 @@ export async function indicatorFromDbnomics(ctx: Ctx, def: IndicatorDef, country
     seriesName: s.seriesName,
     apiUrl: s.apiUrl,
   });
-  const notes = def.notes ? [def.notes] : [];
+  const notes = [...(def.notes ? [def.notes] : []), ...copyNotes("DBnomics", s.copiedAt)];
   const projNote = weoProjectionNote(s.datasetCode, s.observations);
   if (projNote) notes.push(projNote);
   const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -300,6 +327,7 @@ export async function indicatorFromDbnomics(ctx: Ctx, def: IndicatorDef, country
     observations: s.observations,
     citation,
     notes,
+    ...copyFlag(s.copiedAt),
   };
   return finishSeries(result, opts);
 }
@@ -483,14 +511,14 @@ async function indicatorFromSdmx(ctx: Ctx, def: IndicatorDef, country: Country, 
     }
   }
   const key = cfg.key.replace("{ISO2}", areaCode ?? "");
-  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : undefined });
+  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : undefined, hostState: hostStateOf(ctx), copies: ctx.copies });
   if (s.observations.length === 0) {
     throw new ToolError(
       `${cfg.provider} publishes no ${def.label} series for ${country.name}. This is a coverage fact at the source, not a lookup failure.`,
       { indicator: def.key, country: country.iso3, no_published_data: true },
     );
   }
-  const notes: string[] = [];
+  const notes: string[] = copyNotes(cfg.provider === "BIS" ? "The BIS" : "The ECB", s.copiedAt);
   if (s.stalenessNote) notes.push(s.stalenessNote);
   return finishSeries(
     {
@@ -500,7 +528,8 @@ async function indicatorFromSdmx(ctx: Ctx, def: IndicatorDef, country: Country, 
       unit: def.unit,
       frequency: key.startsWith("D.") ? "daily" : key.startsWith("M.") ? "monthly" : undefined,
       observations: s.observations,
-      citation: sdmxCitation(ctx, {
+      ...copyFlag(s.copiedAt),
+      citation: sdmxCitation(citeCtx(ctx, s.copiedAt), {
         provider: cfg.provider,
         flow: cfg.flow,
         key,
@@ -604,7 +633,8 @@ function stalePrimaryNote(
   if (!period) return undefined;
   const periodYear = Number(String(period).slice(0, 4));
   if (!Number.isFinite(periodYear)) return undefined;
-  const clockYear = new Date(nowIso(ctx)).getUTCFullYear();
+  // A copy is judged from the day it was read, as its citation and stale_latest are.
+  const clockYear = result.stored_copy ? Number(result.citation.retrieved_at.slice(0, 4)) : new Date(nowIso(ctx)).getUTCFullYear();
   const gap = clockYear - periodYear;
   if (gap <= STALE_PRIMARY_YEARS) return undefined;
   const others = attempts.slice(1).map((a) => a.label);
@@ -617,7 +647,7 @@ function stalePrimaryNote(
     gap,
     unqueried: others,
     text:
-      `${tried[0].label} is the primary source for '${def.key}' and its most recent published observation for ${country.name} is ${period}, ${gap} years behind ${clockYear}. ` +
+      `${tried[0].label} is the primary source for '${def.key}' and ${result.stored_copy ? "the most recent observation in StatCite's copy of it" : "its most recent published observation"} for ${country.name} is ${period}, ${gap} years behind ${clockYear}. ` +
       `This registry entry also lists ${others.join(" and ")}. StatCite has not queried ${plural ? "them" : "it"} for this request, so whether ${plural ? "they publish" : "it publishes"} more recent periods is not known here. ` +
       `Use ${pointer} to see every source's published range before treating this as a current value.`,
   };
@@ -1141,7 +1171,7 @@ async function indicatorFromImfVintage(
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true, hostState: hostStateOf(ctx) });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : undefined, attributes: true, hostState: hostStateOf(ctx), skipSpent: opts.optional });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
@@ -1286,8 +1316,8 @@ async function getSeriesCore(
       throw new ToolError("World Bank series require a 'country' parameter (ISO3 code or name).", { series_id: id });
     }
     const country = requireCountry(opts.country);
-    const wb = await fetchWbSeries(country.iso3, code, { countryUnverified: country.unverified, checkIndicatorOnRefusal: !country.unverified });
-    const citation = worldBankCitation(ctx, {
+    const wb = await fetchWbSeries(country.iso3, code, { countryUnverified: country.unverified, checkIndicatorOnRefusal: !country.unverified, hostState: hostStateOf(ctx), copies: ctx.copies });
+    const citation = worldBankCitation(citeCtx(ctx, wb.copiedAt), {
       indicatorId: wb.indicatorId,
       indicatorName: wb.indicatorName,
       iso3: wb.countryIso3,
@@ -1309,7 +1339,8 @@ async function getSeriesCore(
         frequency: "annual",
         observations: wb.observations,
         citation,
-        notes: [],
+        notes: copyNotes("The World Bank", wb.copiedAt),
+        ...copyFlag(wb.copiedAt),
       },
       opts,
     );
@@ -1358,7 +1389,7 @@ async function getSeriesCore(
         { series_id: id },
       );
     }
-    const c = await fetchCaribstatSeries(id);
+    const c = await fetchCaribstatSeries(id, { hostState: hostStateOf(ctx) });
     const freq = c.doc.frequency ?? inferFrequency(c.doc.periods);
     // When no row was named, the id that reproduces this answer includes the
     // row, so the citation and series_id carry it rather than the bare table.
@@ -1387,7 +1418,7 @@ async function getSeriesCore(
     // series would answer while this read was in flight, workerd would tear the
     // read down, and its in-flight entry would hang every later caller in the
     // isolate. Reproduced under workerd in review, 2026-11-05.
-    const notice = reviewNotice(await fetchBankReviews(), {
+    const notice = reviewNotice(await fetchBankReviews({ countIn: hostStateOf(ctx) }), {
       provider: c.provider,
       iso3: c.doc.country.iso3,
       source: c.doc.source,
@@ -1450,8 +1481,8 @@ async function getSeriesCore(
       );
     }
     const [, provider, dataset, ...rest] = parts;
-    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"));
-    const citation = dbnomicsCitation(ctx, {
+    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies });
+    const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
       providerName: s.providerName,
       providerCode: s.providerCode,
       datasetCode: s.datasetCode,
@@ -1460,7 +1491,7 @@ async function getSeriesCore(
       seriesName: s.seriesName,
       apiUrl: s.apiUrl,
     });
-    const notes: string[] = [];
+    const notes: string[] = copyNotes("DBnomics", s.copiedAt);
     const projNote = weoProjectionNote(s.datasetCode, s.observations);
     if (projNote) notes.push(projNote);
     const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -1474,6 +1505,7 @@ async function getSeriesCore(
         observations: s.observations,
         citation,
         notes,
+        ...copyFlag(s.copiedAt),
       },
       opts,
     );
@@ -1750,6 +1782,9 @@ export interface CompareSourcesResult {
     citation?: Citation;
     note?: string;
     error?: string;
+    /** The source did not answer and this is StatCite's last copy, read on the
+     * citation's retrieved_at. A note says so. */
+    stored_copy?: boolean;
     /** The source answered and publishes nothing here, so this is not an outage. */
     no_published_data?: boolean;
     /** A related series on a different definition, shown for context and not
@@ -1803,7 +1838,7 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
   // for a pair that overlaps for decades. Pull real history instead and let
   // the intersection logic below choose the latest genuinely shared period.
   const opts: SeriesOpts = year
-    ? { start: String(year - 1), end: String(year + 1) }
+    ? { start: String(year - 1), end: String(year + 1), needs: (obs) => obs.some((o) => o.value != null && o.period.startsWith(String(year))) }
     : { limit: 60 };
   const attempts = buildSourceAttempts(ctx, def, country, opts);
   if (attempts.length === 0) {
@@ -1829,10 +1864,12 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
       value: pick ? pick.value : null,
       unit: r.unit,
       citation: r.citation,
+      ...(r.stored_copy ? { stored_copy: true } : {}),
       ...(pick?.note ? { note: pick.note } : {}),
     };
   });
 
+  const anyCopy = results.some((r) => r.stored_copy);
   const notes: string[] = [
     "Differences between sources typically reflect methodological or vintage differences (e.g. central vs general government coverage, calendar vs fiscal years, an IMF WEO vintage vs a later World Bank revision), they are not an error by either source. Cite the source whose definition matches your claim.",
   ];
@@ -1866,19 +1903,23 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
         const later = okResults
           .map(({ i, r }) => {
             const outturns = r.observations.filter((o) => o.value != null && !/projection/i.test(o.note ?? ""));
-            return { source: results[i].source, last: outturns.length ? outturns[outturns.length - 1].period : undefined };
+            return { source: r.stored_copy ? `StatCite's copy of ${results[i].source}` : results[i].source, last: outturns.length ? outturns[outturns.length - 1].period : undefined };
           })
           .filter((x) => x.last && x.last > comparePeriod!);
         if (later.length) {
           const latestYear = later.map((x) => x.last!).sort().at(-1)!.slice(0, 4);
           notes.push(
-            `Compared at ${comparePeriod}, the latest period every responding source publishes. ` +
-              later.map((x) => `${x.source} publishes to ${x.last}`).join(", ") +
+            `Compared at ${comparePeriod}, the latest period ${anyCopy ? "every answer and stored copy here holds" : "every responding source publishes"}. ` +
+              later.map((x) => `${x.source} ${x.source.startsWith("StatCite's copy") ? "runs" : "publishes"} to ${x.last}`).join(", ") +
               `. Pass period=${latestYear} to compare a later year across the sources that have it.`,
           );
         }
       } else {
-        notes.push("The responding sources share no common period with published values, so per-source latest values are shown and no numeric comparison is made. This reflects the sources' own published ranges, not a truncated lookup.");
+        notes.push(
+          anyCopy
+            ? "The sources here share no common period with values, so per-source latest values are shown and no numeric comparison is made. At least one is a stored copy, and the source may since have published more."
+            : "The responding sources share no common period with published values, so per-source latest values are shown and no numeric comparison is made. This reflects the sources' own published ranges, not a truncated lookup.",
+        );
       }
     }
   }
@@ -1907,6 +1948,8 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
       notes.push(
         results.length === 1
           ? "StatCite has one source for this indicator and economy, so there is nothing to compare it with."
+          : anyCopy
+          ? "The only figure here is a stored copy, and no other source returned one, so no cross-source comparison is possible right now. The per-source error fields say why."
           : "Only one source responded, so no cross-source comparison is possible right now. The per-source error fields say why.",
       );
     } else if (responded === 0) {
@@ -1930,7 +1973,11 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
   // What each source says about its own figure: a fiscal-year basis, a group
   // definition, a projection boundary.
   settled.forEach((s, i) => {
-    if (s.status === "fulfilled") for (const n of s.value.notes) notes.push(`${results[i].source}: ${n}`);
+    if (s.status !== "fulfilled") return;
+    // The fiscal-year sentence gives the latest year in the window as its
+    // example. The figure in this row is another year's, so name that one.
+    const basis = imfYearBasisNote(s.value.series_id, s.value.country, results[i].period);
+    for (const n of s.value.notes) notes.push(`${results[i].source}: ${basis && n.startsWith("The IMF files ") ? basis : n}`);
   });
 
   // ECCU members: the Eastern Caribbean Central Bank publishes its own debt

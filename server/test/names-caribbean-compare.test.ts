@@ -1,6 +1,7 @@
 // Country names with "&", the Caribbean central bank routes, and what
 // compare_sources says about its own sources. Audit of 2026-12-16.
 
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleRequest, type Env } from "../src/index.ts";
@@ -227,6 +228,41 @@ test("the Fiscal Monitor is never called the World Economic Outlook", () => {
   assert.equal(servedWeoEdition(made("imf/GGR_G01_GDP_PT", "Fiscal Monitor (October 2026)")), undefined);
   assert.equal(servedWeoEdition(made("imf/GGXWDG_NGDP", "World Economic Outlook (October 2026)")), "2026-10");
   assert.equal(servedWeoEdition(made("dbnomics/IMF/WEO:2025-04/JAM.GGR_NGDP.pcent_gdp", "WEO")), "2025-04");
+});
+
+test("every row of every catalogued table is selected by the name it is listed under", () => {
+  const tables = JSON.parse(readFileSync(new URL("./fixtures/caribstat-rows.json", import.meta.url), "utf8")) as Record<string, string[]>;
+  // Two Barbados sheets the fixture does not hold, as published: one row with no
+  // label, and two labels printed twice in different capitals.
+  tables["b2e"] = ["Demand Deposits", "Total Deposit Liabilities", ""];
+  tables["financial-account-summary"] = ["Financial Account Balance", "Net acquisition of financial assets", "Net incurrence of liabilities", "Net Acquisition of Financial Assets", "Net Incurrence of Liabilities"];
+  for (const [table, labels] of Object.entries(tables)) {
+    if (!Array.isArray(labels)) continue;
+    const doc = { table_id: table, country: { iso3: "BRB", name: "Barbados" }, series: labels.map((label, i) => ({ label, observations: [{ period: "2024", value: i }] })) } as unknown as CaribstatDoc;
+    rowNames(doc).forEach((n, i) => {
+      const got = selectRow(doc, n);
+      assert.equal(got.observations[0].value, i, `${table} #${n}`);
+      // The label it is served under pastes back to the same row.
+      assert.equal(selectRow(doc, got.label).observations[0].value, i, `${table} ${got.label}`);
+    });
+  }
+});
+
+test("a label printed in two spellings is selected by its own", () => {
+  const doc = { ...REPEATED, series: [{ label: "Net assets", observations: [{ period: "2024", value: 1 }] }, { label: "Net Assets", observations: [{ period: "2024", value: 2 }] }] } as unknown as CaribstatDoc;
+  assert.equal(selectRow(doc, "Net Assets").observations[0].value, 2);
+  assert.equal(selectRow(doc, "Net assets").observations[0].value, 1);
+  assert.equal(selectRow(doc, "Net assets[2]").observations[0].value, 2, "an id that worked before still works");
+  assert.throws(() => selectRow(doc, "NET ASSETS"), /matches 2 different rows/);
+  assert.throws(() => selectRow(doc, "Net assets[3]"), /occurs 2 time/);
+});
+
+test("the fiscal-year example is the year compared, not the latest in the window", async () => {
+  stubDebt("2026-10");
+  const r = await compareSources(ctx, "govt_debt_gdp", "Barbados", "2022");
+  const basis = r.notes.filter((n) => n.includes("The IMF files "));
+  assert.ok(basis.length > 0, r.notes.join("\n"));
+  for (const n of basis) assert.match(n, /Here 2022 is FY2021\/22\./);
 });
 
 test("each source's own notes travel, the fiscal-year basis among them", async () => {

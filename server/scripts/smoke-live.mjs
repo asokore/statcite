@@ -137,8 +137,12 @@ await tool("get_indicator", { indicator: "euro_area_hicp", country: "euro area",
 // counts an error as a pass).
 {
   const rpc = await (await mcp({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "get_indicator", arguments: { indicator: "policy_rate", country: "LIC" } } })).json();
-  const refused = Boolean(rpc?.result?.isError);
-  console.log(`${tally.record({ ok: refused, strict: true })} policy_rate(LIC) must-refuse (XM-collision guard) ${refused ? "" : "SERVED WRONG DATA"}`);
+  // By its code, because an outage or a crash is an error too and proves nothing.
+  const text = rpc?.result?.content?.[0]?.text ?? "";
+  let code;
+  try { code = JSON.parse(text).code; } catch { /* reported below */ }
+  const refused = Boolean(rpc?.result?.isError) && code === "no_published_data";
+  console.log(`${tally.record({ ok: refused, strict: true })} policy_rate(LIC) must-refuse (XM-collision guard) ${refused ? "" : `expected a no_published_data refusal, got ${text.slice(0, 200)}`}`);
 }
 // The IMF's own dated WEO vintage (api.imf.org, SDMX 3.0). Assert the SOURCE,
 // not just a value: this path falls back to DBnomics on any failure, so a

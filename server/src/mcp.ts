@@ -37,7 +37,7 @@
 
 import type { Ctx } from "./core/types.ts";
 import { ToolError } from "./core/types.ts";
-import { UpstreamError, ShapeError } from "./core/upstream.ts";
+import { UpstreamError, ShapeError, claimsWaiting, hostStateOf } from "./core/upstream.ts";
 import { toolErrorCode } from "./core/types.ts";
 import { TOOLS, toolByName, callTool, shapeErrorPayload, CLIENT_TRANSPORT_KEYS, closestKey, type ToolDef } from "./tools.ts";
 import { LAB_TOOLS, labToolByName } from "./lab-tools.ts";
@@ -48,7 +48,7 @@ import { readBodyCapped, MAX_BODY_BYTES } from "./body.ts";
 import { quoteInput, promptArgText } from "./core/text.ts";
 import { CITATION_CARD_URI, CITATION_CARD_HTML, MCP_APP_MIME, CARD_TOOLS } from "./ui/citation-card.ts";
 
-export const SERVER_VERSION = "1.17.0";
+export const SERVER_VERSION = "1.18.0";
 
 /** Session-era revisions: opened with `initialize`, negotiated once. */
 export const LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -993,10 +993,19 @@ export async function handleMcp(request: Request, ctx: Ctx, surface: McpSurface 
       return json(400, errorObj(null, -32600, "Invalid Request: batch too large (max 20 messages)."));
     }
     const bodies: Record<string, unknown>[] = [];
-    let workUsed = 0;
-    for (const m of parsed) {
+    let work = 0;
+    const plan = parsed.map((m: unknown) => {
       const weight = batchWorkWeight(m, surface);
-      if (weight > 0 && workUsed + weight > BATCH_WORK_BUDGET) {
+      const refused = weight > 0 && work + weight > BATCH_WORK_BUDGET;
+      if (!refused) work += weight;
+      return { m, weight, refused };
+    });
+    // The messages share one request's calls, so each is run knowing how much
+    // work is still to come. verify_claims adds its own claims to the count. Any
+    // other message counts for one, so a snapshot does not hold calls back from
+    // itself.
+    for (const { m, weight, refused } of plan) {
+      if (refused) {
         const mid = (m as JsonRpcMessage)?.id;
         if (mid !== undefined && mid !== null) {
           bodies.push(
@@ -1008,8 +1017,10 @@ export async function handleMcp(request: Request, ctx: Ctx, surface: McpSurface 
         }
         continue;
       }
-      workUsed += weight;
+      const own = (m as { params?: { name?: unknown } })?.params?.name === "verify_claims" ? weight : Math.max(0, weight - 1);
+      claimsWaiting(hostStateOf(ctx), work - own);
       const r = await dispatchMessage(m as JsonRpcMessage, ctx, "legacy", surface);
+      work -= weight;
       if (r.body) bodies.push(r.body);
     }
     if (bodies.length === 0) return new Response(null, { status: 202, headers: corsHeaders() });

@@ -5,7 +5,78 @@ Releases are tagged `v<version>` from this file's entries. History before
 1.5.0 is reconstructed from HANDOFF.md and the git log, and dates are deploy
 dates.
 
-## Unreleased
+## 1.18.0
+
+Deployed 25 December 2026.
+
+When a source does not answer, StatCite can serve the last copy it read from
+it. The case was live: the BIS returned HTTP 503 to every check made on 25
+December, and on 16 December World Bank series its own cache did not hold took
+24 seconds or never came.
+
+- A copy is served after two requests to the source failed (one, when a batch is
+  short of calls), when it has not answered within 8 seconds, or when it has
+  already failed three times in the same request. An answer in hand, a 404 included, is used instead. After a slow
+  start the request can go on in the background, so the copy is refreshed when
+  the source does answer.
+- A copy that holds no figure for the period asked is treated as the outage it
+  is. Nothing is said about what the source publishes, and the next source is
+  asked where there is one.
+- `strict_source` never uses another source, and it can still serve a stored copy
+  of the source it names. The previous edition is not looked up for a claim
+  judged on a copy, and `revision_check` says so.
+- It is at most seven days old, and the citation's `retrieved_at` is the day it
+  was read. The result carries `stored_copy: true` and says so in words, and
+  the REST answer is sent `no-store`. `get_indicator` and `get_series` also carry
+  the new `stored_copy` limitation. `fetch` carries the note and the dated
+  citation in its text.
+- `verify_stat` and `verify_claims` judge against a copy, and the explanation
+  says so with the date. A copy is the same source's own figure. A substitute
+  source's figure still demotes the verdict to `cannot_verify`.
+- It covers World Bank, BIS, ECB and DBnomics series on `get_indicator`,
+  `get_series`, `verify_stat`, `verify_claims`, `compare_sources`,
+  `country_snapshot`, `inflation_adjust` and `fetch`. `fx_convert` and the lab
+  tools do not use copies.
+- Copies live in Cloudflare's Cache API, which is local to one data centre, so
+  a copy may be missing. Lookups and saves share the 50 subrequests a Free plan
+  request may make. A copy found takes the place of a request to the source, a
+  request stops looking after 5 lookups that find nothing, and it saves at most
+  5 copies once its answer is ready.
+
+A World Bank request still unanswered after 8 seconds is left running, with
+others beside it, for up to 25 seconds and three requests in all. It used to be
+cut off and restarted. In a batch, a source that has already failed three times
+is given one more retry for each later claim, and none after a timeout. Registry
+indicators served by the World Bank or DBnomics gave it none, and BIS, ECB,
+CaribStat and explicit series ids gave it two every time. The IMF DataMapper is
+outside this rule: each indicator code is still asked up to three times, once per
+request. A `verify_claims` call or a JSON-RPC batch now counts its calls. When it
+nears the 50 a request may make, it stops asking a source that is down and puts
+off the previous-edition check, so the claims still waiting are answered.
+`verify_claims` makes a check it put off at the end, if calls are left and the
+figure came from its primary source. The
+`/v1/status` World Bank probe now asks for a data series, with a page size that
+changes every two minutes so the World Bank's own cache cannot answer it. The
+country page it asked for before stayed green through that outage.
+
+Five CaribStat rows could not be selected by the name StatCite listed for them,
+out of 12,642 in 335 collected tables. Four sit in a Barbados table that prints
+the same words in two capitalisations, and one has no label. The exact spelling
+now selects its own row, and the unlabelled row is `[1]`. A period written
+`2026-1` was judged against October 2026 where the series had one, and now means
+January. A year asked of a quarterly series is told to name a quarter, where it
+was told to name a month. A `compare_sources`
+note on fiscal years now names the year being compared.
+
+The `country_snapshot` description now says the IMF supplies growth and the
+current account where the World Bank publishes none, and the `fetch`
+description names `caribstat/` ids. The `country_snapshot` description also
+says that Eastern Caribbean economies get central bank figures. The
+`strict_source` descriptions of `get_indicator` and `verify_stat` mention stored
+copies, and the `limitations` codes gain `stored_copy`. These and the new output
+field are the changes to the `/mcp` tool list since the capture below. The
+OpenAPI schema for `/v1/inflation` now gives `country` and `index_used` as
+objects, which is what the endpoint returns.
 
 Fixed on 15 December 2026. A dated answer read from the IMF's own October 2025
 or April 2026 edition labelled that edition's forecasts as actual figures. The

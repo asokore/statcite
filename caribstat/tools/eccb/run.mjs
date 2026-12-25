@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // ECCB ingest runner.
 //
-//   node tools/eccb/run.mjs --freq a --start 2015 --end 2026   # all Phase 1 tables, annual
-//   node tools/eccb/run.mjs --table central-government-fiscal-accounts --freq q --start 2020 --end 2026
-//   node tools/eccb/run.mjs --freq m --start 2023 --end 2026 --deep
+//   node tools/eccb/run.mjs --freq a --start 2015 --end 2027   # all Phase 1 tables, annual
+//   node tools/eccb/run.mjs --table central-government-fiscal-accounts --freq q --start 2020 --end 2027
+//   node tools/eccb/run.mjs --freq m --start 2023 --end 2027 --deep
 //   node tools/eccb/run.mjs --dry-run                # list what would be fetched
 //
 // --start and --end are required for a real run: see the check below.
@@ -42,7 +42,7 @@ if (only && targets.length === 0) {
 // publishes as a narrower series than we held. The ledger then records an
 // unknown window that can excuse no later change. Found in review, 2026-09-30.
 if (!has("dry-run") && (!startDate || !endDate)) {
-  console.error("Both --start and --end are required (e.g. --start 2015 --end 2026 for annual).");
+  console.error("Both --start and --end are required (e.g. --start 2015 --end 2027 for annual).");
   console.error("A run without them takes the bank's default window and narrows the stored series.");
   process.exit(2);
 }

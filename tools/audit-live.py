@@ -357,16 +357,21 @@ def audit_consistency():
         guide_figure("/v1/verify?indicator=inflation_cpi&country=BRB&period=2024&value=1.45",
                      [("verdict", "match", '"verdict": "match"'),
                       ("official_value", "1.44643664306159", "1.4464")], "rounding")
-        # The revision-check figures are the point of that example.
+        # The revision-check figures are the point of that example. They move
+        # with each IMF edition, so what the page prints is read from the page,
+        # inside its own block, and compared with the live answer. A copy kept
+        # here went stale when the guide moved from WEO 2025-10 to WEO 2026-04.
         _, rv = jget("/v1/verify?indicator=govt_debt_gdp&country=USA&period=2023&value=98")
         rc = (rv or {}).get("revision_check") or {}
-        for key, fragment in [("previous_edition", '"previous_edition": "WEO 2025-10"'),
-                              ("previous_value", '"previous_value": 119.836')]:
-            val = str(rc.get(key))
-            if val not in fragment:
-                drift.append(f"revision.{key}: live says {val}, page prints {fragment!r}")
-            elif fragment not in guide:
-                drift.append(f"revision.{key}: page no longer prints {fragment!r}")
+        block = re.search(r'"revision_check": \{([^}]*)\}', guide)
+        printed = dict(re.findall(r'"(previous_\w+)": "?([^",\n]+)"?', block.group(1) if block else ""))
+        for key in ("previous_edition", "previous_value"):
+            if key not in printed:
+                drift.append(f"revision.{key}: page no longer prints it")
+            elif rc.get(key) is None:
+                drift.append(f"revision.{key}: missing from the live answer")
+            elif str(rc.get(key)) != printed[key].strip():
+                drift.append(f"revision.{key}: page says {printed[key].strip()}, live says {rc.get(key)}")
         check("claims", "/guide figures match the live service", not drift, "; ".join(drift)[:200])
 
         # Quoted verbatim, so a reworded upstream message must not be left

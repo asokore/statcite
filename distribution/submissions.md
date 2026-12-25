@@ -45,13 +45,9 @@ listing is publicly visible. Re-check in a real browser before claiming it is.
 Note for future edits: the portal warns that editing a listing before publishing
 sends it back to review. Publish first, edit after.
 
-## 4. Smithery: ~30 min
+## 4. Smithery: closed
 
-```bash
-npx -y @smithery/cli login    # or use the web UI at https://smithery.ai
-# Publish as URL-based remote server pointing at https://statcite.com/mcp
-```
-Smithery shows per-server usage counts, watch them as a distribution KPI.
+Do not submit. Hosted connections closed on 31 October 2026 and the StatCite listing is gone (checked 2026-12-24).
 
 ## 5. Glama: ~15 min
 
@@ -98,4 +94,4 @@ Bundle the MCP connector + the statcite skill as a plugin; submit at https://cla
 
 ## Tracking
 
-Create a simple checklist issue in the GitHub repo with one checkbox per channel above; note submission dates and outcomes. Registries to watch weekly: Smithery uses count, GitHub stars/traffic, Cloudflare analytics requests/day.
+Create a simple checklist issue in the GitHub repo with one checkbox per channel above; note submission dates and outcomes. Registries to watch weekly: GitHub stars/traffic, Cloudflare analytics requests/day.

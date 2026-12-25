@@ -245,12 +245,16 @@ recorded once, in one file, and the data files are left alone.
 ```bash
 npm test                                    # parser + sentinel tests, no network
 node tools/eccb/run.mjs --dry-run           # what would be fetched, no requests
-node tools/eccb/run.mjs --freq a --start 2015 --end 2026
-node tools/eccb/run.mjs --table consumer-price-index --freq q --start 2020 --end 2026
-node tools/eccb/run.mjs --freq a --start 2015 --end 2026 --deep   # ignore the skip shortcuts, re-read everything
+node tools/eccb/run.mjs --freq a --start 2015 --end 2027
+node tools/eccb/run.mjs --table consumer-price-index --freq q --start 2020 --end 2027
+node tools/eccb/run.mjs --freq a --start 2015 --end 2027 --deep   # ignore the skip shortcuts, re-read everything
 node tools/cbb/run.mjs --deep               # re-download every workbook
 node tools/status.mjs                       # what we hold, and how far behind today it is
 ```
+
+`--end` is the newest year any ECCB table prints. Some annual tables carry a
+shaded forecast for the year ahead, so raise it each December. It went from 2026
+to 2027 in December 2026.
 
 `tools/status.mjs` reports the newest period that actually **holds a value**,
 not the newest column. Asking ECCB for `--end 2026` returns columns through
@@ -429,9 +433,9 @@ proves consistency, not correctness. Both halves of the corpus are now checked
 against second implementations written in Python, sharing no code with the JS
 pipeline.
 
-    node tools/eccb/capture.mjs --all --freq a --start 2015 --end 2026
-    node tools/eccb/capture.mjs --all --freq q --start 2015 --end 2026
-    node tools/eccb/capture.mjs --all --freq m --start 2015 --end 2026
+    node tools/eccb/capture.mjs --all --freq a --start 2015 --end 2027
+    node tools/eccb/capture.mjs --all --freq q --start 2015 --end 2027
+    node tools/eccb/capture.mjs --all --freq m --start 2015 --end 2027
     python tools/eccb/verify_independent.py
 
     node tools/cbb/capture.mjs

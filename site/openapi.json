@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "StatCite API",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "Official economic statistics with full citations, built for AI agents. Every numeric response includes a citation object (source, dataset, series_id, source_url, license, attribution, retrieved_at, citation_text). Free, no auth, read-only. MCP endpoint at https://statcite.com/mcp.",
     "contact": {
       "email": "hello@statcite.com",
@@ -201,7 +201,7 @@
             "schema": {
               "type": "boolean"
             },
-            "description": "Reproducibility mode: if the primary source fails, return an error instead of serving the fallback source. Fallback responses carry fallback_used: true and are served no-store."
+            "description": "Reproducibility mode: if the primary source fails, return an error instead of serving the fallback source. A stored copy of the primary itself can still be served, marked stored_copy. Fallback responses carry fallback_used: true and are served no-store."
           }
         ],
         "responses": {
@@ -518,6 +518,10 @@
                         "type": "string"
                       }
                     },
+                    "stored_copy": {
+                      "type": "boolean",
+                      "description": "Present and true when any item is a stored copy because its source did not answer. That item's citation carries the day the copy was read."
+                    },
                     "fallback_used": {
                       "type": "boolean"
                     }
@@ -608,7 +612,7 @@
             "schema": {
               "type": "boolean"
             },
-            "description": "Never verify against a fallback source, and return an error instead. Without strict_source, a verify served from a transient-failure fallback returns cannot_verify, with the fallback value as indicative. A fallback for a series the primary source permanently lacks is judged normally, with disclosure."
+            "description": "Never verify against a fallback source, and return an error instead. A stored copy of the primary itself can still be used, marked stored_copy. Without strict_source, a verify served from a transient-failure fallback returns cannot_verify, with the fallback value as indicative. A fallback for a series the primary source permanently lacks is judged normally, with disclosure."
           },
           {
             "name": "as_of",
@@ -876,10 +880,23 @@
                       "type": "number"
                     },
                     "country": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "iso3": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
                     },
                     "index_used": {
-                      "type": "string"
+                      "type": "object",
+                      "description": "The CPI series, both index values and the base year."
+                    },
+                    "stored_copy": {
+                      "type": "boolean",
+                      "description": "Present and true when the World Bank did not answer and the index values are StatCite's last copy, read on citation.retrieved_at."
                     },
                     "method": {
                       "type": "string"
@@ -1234,6 +1251,10 @@
                             "type": "boolean",
                             "description": "Present and true when ok is false because the source answered and publishes nothing here. Absent when the source could not be reached."
                           },
+                          "stored_copy": {
+                            "type": "boolean",
+                            "description": "Present and true when this source did not answer and the value is StatCite's last copy of it, read on the citation's retrieved_at."
+                          },
                           "excluded_from_comparison": {
                             "type": "boolean",
                             "description": "A related series on a different definition (for example the Eastern Caribbean Central Bank's own debt measure), shown for context and not counted in the spread."
@@ -1514,6 +1535,10 @@
             "type": "boolean",
             "description": "True when the primary source failed and a fallback source served this result, in which case the value may reflect a different statistical definition. The field is absent on primary-source responses."
           },
+          "stored_copy": {
+            "type": "boolean",
+            "description": "Present and true when the source did not answer this request and these values are the last copy StatCite read from it, at most seven days old. citation.retrieved_at is the day that copy was read, and the response is served no-store. Absent when the source's own answer was served."
+          },
           "fallback_reason": {
             "type": "string",
             "enum": [
@@ -1539,7 +1564,7 @@
           },
           "limitations": {
             "type": "array",
-            "description": "Codes for what this figure is NOT, each read from a structured field of the result or from the indicator registry: projection (values in the source's estimate/projection period), fallback_source, stale_primary (the primary answered a latest_only request with an old value and the other registry sources it names were left unqueried), modeled_estimate (a published model output), rounded_source (IMF DataMapper WEO values rounded to one decimal), computed_values (a StatCite transform), stale_latest (a latest_only value more than 3 years older than its retrieval year, with the gap) and outturn_unconfirmed (IMF values before the projection boundary StatCite infers, which the IMF data StatCite reads does not mark as outturns or staff estimates). An empty list means none of these conditions was detected. It is not a warranty.",
+            "description": "Codes for what this figure is NOT, each read from a structured field of the result or from the indicator registry: projection (values in the source's estimate/projection period), fallback_source, stale_primary (the primary served a latest_only request with an old value and the other registry sources it names were left unqueried), modeled_estimate (a published model output), rounded_source (IMF DataMapper WEO values rounded to one decimal), computed_values (a StatCite transform), stale_latest (a latest_only value more than 3 years older than its retrieval year, with the gap), outturn_unconfirmed (IMF values before the projection boundary StatCite infers, which the IMF data StatCite reads does not mark as outturns or staff estimates) and stored_copy (the source did not answer, so these values are StatCite's last copy of it). An empty list means none of these conditions was detected. It is not a warranty.",
             "items": {
               "type": "object",
               "properties": {
@@ -1553,7 +1578,8 @@
                   "rounded_source",
                   "computed_values",
                   "stale_latest",
-                  "outturn_unconfirmed"
+                  "outturn_unconfirmed",
+                  "stored_copy"
                   ]
                 },
                 "detail": {
@@ -1655,6 +1681,10 @@
           "fallback_used": {
             "type": "boolean",
             "description": "Present and true when the official value came from a fallback source because the primary failed. A transient primary failure demotes the verdict to cannot_verify with the fallback value reported as indicative (a substitute source can differ by definition or vintage far beyond the verdict bands, and the primary may recover and serve a different number); when the primary permanently lacks the series/country, the fallback is the stable serving source and the verdict is judged normally with disclosure. Absent otherwise."
+          },
+          "stored_copy": {
+            "type": "boolean",
+            "description": "Present and true when the source did not answer and the claim was judged against the last copy StatCite read from it, at most seven days old. The explanation says so and citation.retrieved_at is the day it was read. Absent otherwise."
           },
           "as_of": {
             "type": "object",

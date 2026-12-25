@@ -1,6 +1,7 @@
 // World Bank Indicators API v2 adapter.
 // Docs: https://datahelpdesk.worldbank.org/knowledgebase/articles/889392
 
+import { copyDateOf, type CopyStore } from "../core/copies.ts";
 import { fetchJson } from "../core/upstream.ts";
 import { ToolError } from "../core/types.ts";
 import type { Observation } from "../core/types.ts";
@@ -33,6 +34,16 @@ interface WbRow {
   obs_status?: string;
 }
 
+/** How long to wait for the World Bank. On 16 December 2026 a series its own cache
+ * did not hold took 24 seconds. This is the time three cut-off attempts took. */
+const PATIENCE_MS = 25_000;
+
+/** True when a reply carries a value. An error envelope is a 200 too, and so is a
+ * list of nulls, and neither may replace a copy that holds figures. */
+const hasRows = (d: unknown) => Array.isArray(d) && Array.isArray(d[1]) && d[1].some((r: Partial<WbRow> | null) => r?.value != null);
+
+const copyUse = (store: CopyStore | undefined) => (store ? { store, holds: hasRows } : undefined);
+
 export interface WbSeries {
   indicatorId: string;
   indicatorName: string;
@@ -40,6 +51,8 @@ export interface WbSeries {
   countryName: string;
   observations: Observation[]; // ascending by period
   lastUpdated?: string;
+  /** Set when the World Bank did not answer and this is a stored copy. */
+  copiedAt?: Date;
   apiUrl: string;
 }
 
@@ -91,9 +104,9 @@ function parseEnvelope(
 /** True only when the World Bank's indicator endpoint positively refuses the
  * code. Any other outcome, including a failed check, returns false so the
  * caller keeps the coverage answer rather than inventing a typo. */
-async function wbIndicatorIsUnknown(indicatorId: string): Promise<boolean> {
+async function wbIndicatorIsUnknown(indicatorId: string, countIn?: Map<string, number>): Promise<boolean> {
   try {
-    const d = await fetchJson(`${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json`, { ttlSeconds: 86400 });
+    const d = await fetchJson(`${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json`, { ttlSeconds: 86400, countIn });
     const first = Array.isArray(d) ? (d[0] as { message?: Array<{ id?: string; key?: string }> } | undefined) : undefined;
     return Boolean(first?.message?.some((m) => m.id === "120" || /invalid value/i.test(m.key ?? "")));
   } catch {
@@ -105,20 +118,20 @@ async function wbIndicatorIsUnknown(indicatorId: string): Promise<boolean> {
 export async function fetchWbSeries(
   countryCode: string,
   indicatorId: string,
-  opts: { perPage?: number; mrv?: number; countryUnverified?: boolean; checkIndicatorOnRefusal?: boolean; hostState?: Map<string, number> } = {},
+  opts: { perPage?: number; mrv?: number; countryUnverified?: boolean; checkIndicatorOnRefusal?: boolean; hostState?: Map<string, number>; copies?: CopyStore } = {},
 ): Promise<WbSeries> {
   const params = new URLSearchParams({ format: "json", per_page: String(opts.perPage ?? 1000) });
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
   let parsed: ReturnType<typeof parseEnvelope>;
   const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
-  const data = known ? undefined : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
+  const data = known ? undefined : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
   try {
     if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
   } catch (e) {
     if (opts.checkIndicatorOnRefusal && (e as { wbParameterRefusal?: boolean }).wbParameterRefusal) {
-      if (await wbIndicatorIsUnknown(indicatorId)) {
+      if (await wbIndicatorIsUnknown(indicatorId, opts.hostState)) {
         throw new ToolError(
           `Unknown World Bank indicator code '${indicatorId}'. The World Bank does not recognise it, so this is not a coverage gap. Check the code at https://data.worldbank.org/indicator, or find a registry key with search_indicators.`,
           { indicator: indicatorId, unknown_indicator: true, api_url: `${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json` },
@@ -144,6 +157,7 @@ export async function fetchWbSeries(
     countryIso3: sorted[0].countryiso3code || countryCode.toUpperCase(),
     countryName: sorted[0].country.value,
     observations: sorted.map((r) => ({ period: r.date, value: r.value })),
+    copiedAt: copyDateOf(data),
     lastUpdated: typeof meta.lastupdated === "string" ? meta.lastupdated : undefined,
     apiUrl,
   };
@@ -156,7 +170,7 @@ export async function fetchWbSeries(
 export async function fetchWbMulti(
   countryCode: string,
   indicatorIds: string[],
-  opts: { mrv?: number; hostState?: Map<string, number> } = {},
+  opts: { mrv?: number; hostState?: Map<string, number>; copies?: CopyStore } = {},
 ): Promise<Map<string, WbSeries>> {
   // An empty map is "answered and held nothing", which is what is known here.
   if (NOT_WB_ECONOMIES.has(countryCode.toUpperCase())) return new Map();
@@ -164,7 +178,7 @@ export async function fetchWbMulti(
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${joined}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
+  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
   const { meta, rows } = parseEnvelope(data, apiUrl, { countryCode, indicatorId: indicatorIds.join(";") });
   const out = new Map<string, WbSeries>();
   for (const r of rows) {
@@ -177,6 +191,7 @@ export async function fetchWbMulti(
         countryIso3: r.countryiso3code || countryCode.toUpperCase(),
         countryName: r.country.value,
         observations: [],
+        copiedAt: copyDateOf(data),
         lastUpdated: typeof meta.lastupdated === "string" ? meta.lastupdated : undefined,
         apiUrl,
       };

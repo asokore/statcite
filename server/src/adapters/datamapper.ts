@@ -16,7 +16,7 @@
 //   - WEO-dataset codes are rounded to 1 decimal; Fiscal Monitor (FM) codes are
 //     full precision.
 
-import { fetchJson, memoFetchJson, ShapeError, UpstreamError } from "../core/upstream.ts";
+import { fetchJson, hostStateOf, memoFetchJson, ShapeError, UpstreamError } from "../core/upstream.ts";
 import { ToolError } from "../core/types.ts";
 import type { Ctx, Observation } from "../core/types.ts";
 import { expectedWeoEdition } from "../core/weo-calendar.ts";
@@ -160,6 +160,7 @@ export async function fetchDataMapperMetadata(
     const data = (await memoFetchJson(memo(ctx), METADATA_URL, {
       ttlSeconds: METADATA_TTL_SECONDS,
       validate: isIndicatorsEnvelope,
+      countIn: hostStateOf(ctx),
     })) as { indicators: Record<string, { label: string; source: string; dataset: string; "last-modified"?: string }> };
     return data.indicators;
   } catch {
@@ -179,7 +180,7 @@ export async function fetchDataMapperSeries(
 
   let data: unknown;
   try {
-    data = await memoFetchJson(memo(ctx), url, { ttlSeconds: ttl, validate: (d) => isValuesEnvelope(d, code) });
+    data = await memoFetchJson(memo(ctx), url, { ttlSeconds: ttl, validate: (d) => isValuesEnvelope(d, code), countIn: hostStateOf(ctx) });
   } catch (e) {
     if (e instanceof ShapeError) {
       const meta = await fetchDataMapperMetadata(ctx);

@@ -8,7 +8,7 @@
 //
 // RULE: every entry is derived from a STRUCTURED field the code itself sets
 // or holds: an observation's projection marker, fallback_used and
-// fallback_reason, stale_primary and its stale_primary_unqueried list, the registry's `modeled` flag, the registry's
+// fallback_reason, stored_copy, stale_primary and its stale_primary_unqueried list, the registry's `modeled` flag, the registry's
 // DataMapper dataset for an imf/ code, the series id of an IMF vintage, the
 // citation's retrieved_at, the latest-only request, and the transform. The prose in `notes`
 // is never read, so a reworded note can never add or drop a limitation. An
@@ -113,18 +113,28 @@ export function deriveLimitations(r: SeriesResult, opts: LimitationOpts = {}): L
     });
   }
 
+  if (r.stored_copy) {
+    out.push({
+      code: "stored_copy",
+      detail:
+        `The source did not answer this request, so these values are the copy StatCite read on ${r.citation?.retrieved_at}. ` +
+        "A later revision would not show here.",
+    });
+  }
+
   // stale_latest carries the age of the value, and fires alongside this code.
   // What stale_primary adds is the other registry sources left unqueried, so
   // its detail names them from the structured list and never repeats the gap.
   if (r.stale_primary) {
     const names = (r.stale_primary_unqueried ?? []).filter((s) => typeof s === "string" && s.length > 0);
     const many = names.length > 1;
+    const why = r.stored_copy ? "StatCite held a copy of the primary source" : "The primary source answered";
     out.push({
       code: "stale_primary",
       detail: names.length
-        ? `The primary source answered, so StatCite did not query the other registry source${many ? "s" : ""} for this indicator: ${names.join(" and ")}. ` +
+        ? `${why}, so StatCite did not query the other registry source${many ? "s" : ""} for this indicator: ${names.join(" and ")}. ` +
           `Whether ${many ? "they publish" : "it publishes"} a more recent period is not known here. Comparing sources shows each one's published range.`
-        : "The primary source answered, so StatCite did not query the other registry sources for this indicator. " +
+        : `${why}, so StatCite did not query the other registry sources for this indicator. ` +
           "Whether they publish a more recent period is not known here. Comparing sources shows each one's published range.",
     });
   }

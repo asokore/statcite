@@ -2,6 +2,7 @@
 // timeouts, retries, and a polite user agent.
 
 import { ToolError } from "./types.ts";
+import { markCopy, type CopyUse } from "./copies.ts";
 
 const USER_AGENT = "StatCite/1.0 (+https://statcite.com; data API for AI agents)";
 
@@ -29,6 +30,9 @@ export function redactUrl(url: string): string {
 
 export class UpstreamError extends Error {
   status?: number;
+  /** Given up early because of what the asking request had already spent, so it
+   * is no verdict on the source for anybody else. */
+  cutShort?: boolean;
   url: string;
   constructor(message: string, url: string, status?: number) {
     super(redactUrl(message));
@@ -36,6 +40,13 @@ export class UpstreamError extends Error {
     this.url = redactUrl(url);
     this.status = status;
   }
+}
+
+/** The error when a copy holds no value for what was asked. Only the source can
+ * say it publishes nothing, and it did not answer. No HTTP status, so callers
+ * treat it as the outage it is and never as a coverage fact. */
+export function copyFallsShort(name: string, url: string): UpstreamError {
+  return new UpstreamError(`The source did not answer this request, and StatCite's stored copy does not hold what was asked (${name})`, url);
 }
 
 function doFetch(url: string, signal: AbortSignal, ttlSeconds: number, accept?: string): Promise<Response> {
@@ -133,6 +144,8 @@ const RETRY_DELAYS_MS = [300, 900];
 let retryDelayScale = 1;
 
 function retryPause(attempt: number): Promise<void> {
+  // A timer of 0 ms still costs up to 15 ms on Windows, and the tests take thousands.
+  if (retryDelayScale === 0) return Promise.resolve();
   return new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt] * retryDelayScale));
 }
 
@@ -145,6 +158,32 @@ const HOST_FAILURE_LIMIT = RETRY_DELAYS_MS.length + 1;
  * outage shorten another's retries. */
 export function hostStateOf(ctx: { _hostState?: Map<string, number> }): Map<string, number> {
   return (ctx._hostState ??= new Map());
+}
+
+/** More counts kept in the same map, under names no host can have: the calls this
+ * request has made, the attempts of any host that failed, and the claims still
+ * without their figure. The Free plan stops a request at 50 subrequests, and a
+ * claim refused there is lost whatever its source is doing. So calls that can be
+ * spared give way once what is spent, and two for every claim waiting, come near
+ * that. Once anything has failed an optional call leaves three, because a claim
+ * may then need a retry and a lookup too. */
+const CALLS = "*calls";
+const FAILURES = "*failures";
+const WAITING = "*waiting";
+const CALL_LIMIT = 50;
+/** What an optional call must leave free, for calls that other claims have decided
+ * on and not yet made. A healthy batch of 15 wrong claims makes 45 calls, the last
+ * decided at 44, so 6 keeps every one of its optional checks. */
+const CALL_SLACK = 6;
+
+/** Tell a request's budget how many claims it has still to finish. */
+export function claimsWaiting(hostState: Map<string, number>, n: number): void {
+  hostState.set(WAITING, Math.max(0, n));
+}
+
+/** How many it was last told of. */
+export function claimsStillWaiting(hostState: Map<string, number>): number {
+  return hostState.get(WAITING) ?? 0;
 }
 
 function hostKey(url: string): string {
@@ -198,7 +237,7 @@ export function isMemCached(url: string): boolean {
 }
 
 /** Flights in progress, keyed by everything that changes the bytes fetched. */
-const inflight = new Map<string, { promise: Promise<unknown>; deadline: number }>();
+const inflight = new Map<string, { promise: Promise<unknown>; deadline: number; owner?: Map<string, number> }>();
 
 /** Beyond the arithmetic below, so a flight on its last attempt is not cut off by a timer's rounding. */
 const FLIGHT_SLACK_MS = 500;
@@ -206,15 +245,19 @@ const FLIGHT_SLACK_MS = 500;
 /** How many flights one caller will wait on before fetching for itself. */
 const MAX_FLIGHT_JOINS = 2;
 
-/** The longest a live flight can run: every attempt timing out, plus every pause. */
-function flightLimitMs(timeoutMs: number, retry: boolean): number {
+/** The longest a live flight can run: every attempt timing out, plus every pause,
+ * or the patience a slow source is given if that is longer. */
+function flightLimitMs(timeoutMs: number, retry: boolean, patienceMs = 0): number {
   if (!retry) return timeoutMs + FLIGHT_SLACK_MS;
   const pauses = RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) * retryDelayScale;
-  return (RETRY_DELAYS_MS.length + 1) * timeoutMs + pauses + FLIGHT_SLACK_MS;
+  return Math.max((RETRY_DELAYS_MS.length + 1) * timeoutMs + pauses, patienceMs) + FLIGHT_SLACK_MS;
 }
 
 /** Compared by identity, so no parsed body can be mistaken for it. */
 const FLIGHT_ABANDONED = {};
+
+/** The first timer went off and the source has not finished answering. */
+const SLOW = "slow";
 
 /**
  * A Worker tears down a request's pending work when it responds, so a flight
@@ -236,6 +279,31 @@ async function joinFlight(promise: Promise<unknown>, leftMs: number): Promise<un
   }
 }
 
+export interface FetchJsonOpts {
+  ttlSeconds?: number;
+  timeoutMs?: number;
+  validate?: (data: unknown) => boolean;
+  accept?: string;
+  maxBytes?: number;
+  hostState?: Map<string, number>;
+  /** False for an optional extra a caller must not wait on: one attempt, no pauses. */
+  retry?: boolean;
+  /** For a source known to answer slowly rather than not at all. A request still
+   * unanswered at timeoutMs is left running, with a second one beside it, until
+   * this long after the fetch began. Cutting it off and starting again is what
+   * lost the World Bank on 16 December 2026: it answered in 24 seconds, and
+   * three attempts of 8 seconds each gave up on it three times. */
+  patienceMs?: number;
+  /** Where the last good copy lives. A caller that passes this MUST check
+   * copyDateOf on what it gets back, and disclose a copy as one. */
+  copies?: CopyUse;
+  /** For an optional extra: a host that has already failed out in this request is
+   * not asked again, because the answer is not worth a request the caller needs. */
+  skipSpent?: boolean;
+  /** For a caller with no `hostState`: count its calls in this map all the same. */
+  countIn?: Map<string, number>;
+}
+
 /**
  * Fetch JSON, sharing an identical request that is already in the air.
  *
@@ -248,26 +316,18 @@ async function joinFlight(promise: Promise<unknown>, leftMs: number): Promise<un
  * Only parsed values are ever stored here, never a Response or a stream, so no
  * I/O object crosses a request boundary.
  */
-export async function fetchJson(
-  url: string,
-  opts: {
-    ttlSeconds?: number;
-    timeoutMs?: number;
-    validate?: (data: unknown) => boolean;
-    accept?: string;
-    maxBytes?: number;
-    hostState?: Map<string, number>;
-    /** False for an optional extra a caller must not wait on: one attempt, no pauses. */
-    retry?: boolean;
-  } = {},
-): Promise<unknown> {
-  const { ttlSeconds = 21600, timeoutMs = 8000, validate, accept, maxBytes = MAX_UPSTREAM_BYTES, hostState, retry = true } = opts;
+export async function fetchJson(url: string, opts: FetchJsonOpts = {}): Promise<unknown> {
+  const { ttlSeconds = 21600, timeoutMs = 8000, validate, accept, maxBytes = MAX_UPSTREAM_BYTES, retry = true, patienceMs = 0, copies, skipSpent = false } = opts;
   // `accept` and the timeouts are part of the key: BIS returns SDMX XML for a
   // plain application/json Accept, so sharing across accept values would be the
   // silent-corruption class the override exists to prevent, and a 5s status
   // probe must not inherit an adapter's 8s wait. `validate` is deliberately not
   // in the key: the body is the same, and each joiner re-checks it below.
-  const key = JSON.stringify([ttlSeconds, timeoutMs, maxBytes, accept ?? "", url]);
+  // `copies` is, so a caller that would not disclose a stored copy is never
+  // handed one by joining a caller that would.
+  // So is a host this request has given up on, since another request has not.
+  const spent = (opts.hostState?.get(hostKey(url)) ?? 0) >= HOST_FAILURE_LIMIT;
+  const key = JSON.stringify([ttlSeconds, timeoutMs, maxBytes, accept ?? "", patienceMs, copies ? 1 : 0, skipSpent ? 1 : 0, spent ? 1 : 0, url]);
   // A loop, so callers stuck on one dead flight share its replacement. The cap
   // stops a chain of dead flights holding one caller beyond two limits.
   for (let joins = 0, flight = inflight.get(key); flight && joins < MAX_FLIGHT_JOINS; joins++, flight = inflight.get(key)) {
@@ -284,13 +344,19 @@ export async function fetchJson(
       // share it. A shape failure belongs to the starter's validate hook, and a
       // cancellation says nothing about the upstream, so those fall through and
       // this caller makes its own attempt.
+      // Nor may another request's caller be told no because this one ran short.
+      if (e instanceof UpstreamError && e.cutShort && flight.owner !== opts.hostState) {
+        if (inflight.get(key) === flight) inflight.delete(key);
+        continue;
+      }
       if (e instanceof UpstreamError) throw e;
     }
     break;
   }
   const started = {
-    promise: attemptFetchJson(url, { ttlSeconds, timeoutMs, validate, accept, maxBytes, hostState, retry }),
-    deadline: Date.now() + flightLimitMs(timeoutMs, retry),
+    promise: attemptFetchJson(url, opts),
+    deadline: Date.now() + flightLimitMs(timeoutMs, retry, patienceMs),
+    owner: opts.hostState,
   };
   inflight.set(key, started);
   try {
@@ -299,6 +365,102 @@ export async function fetchJson(
     // An abandoned flight that settles late must not take its successor's entry with it.
     if (inflight.get(key) === started) inflight.delete(key);
   }
+}
+
+/** One finished request. The text is the whole body of a 2xx, or the start of a refusal's. */
+interface Reply {
+  status: number;
+  ok: boolean;
+  text: string;
+  sentAt: number;
+}
+
+/** 429 and 5xx: the source is struggling, and may answer if asked again. */
+const isBusy = (r: Reply) => r.status === 429 || r.status >= 500;
+
+/** One request, body included, so whatever deadline the caller holds covers the
+ * body too. It once stopped at the headers, and a slow or endless body had no
+ * deadline at all. */
+async function requestOnce(url: string, signal: AbortSignal, ttlSeconds: number, accept: string | undefined, maxBytes: number): Promise<Reply> {
+  const res = await doFetch(url, signal, ttlSeconds, accept);
+  const reply = { status: res.status, ok: res.ok, text: "", sentAt: sentAt(res) };
+  if (isBusy(reply)) await res.body?.cancel();
+  else if (res.ok) reply.text = await readCapped(res, maxBytes, url);
+  // An oversized or unreadable error body is not worth reporting.
+  else reply.text = await readCapped(res, 1024, url).catch(() => "");
+  return reply;
+}
+
+/** When the source sent this reply. An edge cache states how long it has held a
+ * body in Age, so a copy made from one is not dated later than it was read. */
+function sentAt(res: Response): number {
+  const age = Number(res.headers.get("age"));
+  return Date.now() - (Number.isFinite(age) && age > 0 ? age * 1000 : 0);
+}
+
+/** Longest a request may go on after its caller has been given a copy instead. */
+const REFRESH_MS = 25_000;
+
+const aborted = (url: string) => new UpstreamError("Failed to reach upstream: The operation was aborted", url);
+const busyError = (r: Reply, url: string) => new UpstreamError(`Upstream returned HTTP ${r.status}`, url, r.status);
+
+/** Wait on a slow request, with others beside it while `extra` lasts: one at
+ * once, then one a pause after each quick failure, or after another `everyMs` of
+ * silence. The first reply worth having wins. A quick 503, or a quick 200 with no
+ * data in it, must not beat a slow good answer. If nothing better arrives, that
+ * 200 is still what the source said. */
+function hedge(
+  first: Promise<Reply>,
+  send: () => Promise<Reply>,
+  extra: number,
+  everyMs: number,
+  ms: number,
+  usable: (r: Reply) => boolean,
+  url: string,
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    let open = 0;
+    let done = false;
+    let spare: Reply | undefined;
+    let err: unknown;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const end = (finish: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(limit);
+      clearTimeout(next ?? null);
+      finish();
+    };
+    const giveUp = () => end(() => (spare ? resolve(spare) : reject(err ?? aborted(url))));
+    const limit = setTimeout(giveUp, ms);
+    const another = () => {
+      extra--;
+      watch(send());
+      schedule(everyMs);
+    };
+    const schedule = (inMs: number) => {
+      clearTimeout(next ?? null);
+      if (extra > 0) next = setTimeout(another, inMs);
+    };
+    const failed = (e: unknown) => {
+      open--;
+      if (done) return;
+      err ??= e;
+      if (extra > 0) schedule(RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] * retryDelayScale);
+      else if (open === 0) giveUp();
+    };
+    const watch = (request: Promise<Reply>) => {
+      open++;
+      request.then((r) => {
+        if (isBusy(r)) return failed(busyError(r, url));
+        if (!r.ok || usable(r)) return end(() => resolve(r));
+        spare ??= r;
+        failed(undefined);
+      }, failed);
+    };
+    watch(first);
+    if (extra > 0) another();
+  });
 }
 
 async function attemptFetchJson(
@@ -311,20 +473,23 @@ async function attemptFetchJson(
     maxBytes = MAX_UPSTREAM_BYTES,
     hostState,
     retry = true,
-  }: {
-    ttlSeconds?: number;
-    timeoutMs?: number;
-    validate?: (data: unknown) => boolean;
-    accept?: string;
-    maxBytes?: number;
-    hostState?: Map<string, number>;
-    retry?: boolean;
-  } = {},
+    patienceMs = 0,
+    copies,
+    skipSpent = false,
+    countIn = hostState,
+  }: FetchJsonOpts = {},
 ): Promise<unknown> {
   const host = hostKey(url);
   // "This host has already failed a whole attempt series in this request."
   const hostSpent = () => hostState !== undefined && (hostState.get(host) ?? 0) >= HOST_FAILURE_LIMIT;
-  const countFailedAttempt = () => hostState?.set(host, (hostState.get(host) ?? 0) + 1);
+  const countCalls = (n: number) => countIn?.set(CALLS, (countIn.get(CALLS) ?? 0) + n);
+  const countFailedAttempt = () => [host, FAILURES].forEach((k) => hostState?.set(k, (hostState.get(k) ?? 0) + 1));
+  /** True when only calls that cannot be spared should be made. */
+  const tight = () => {
+    const count = (k: string) => hostState?.get(k) ?? 0;
+    const each = skipSpent && count(FAILURES) > 0 ? 3 : 2;
+    return count(CALLS) + each * count(WAITING) > CALL_LIMIT - (skipSpent ? CALL_SLACK : 0);
+  };
   const hit = mem.get(url);
   const now = Date.now();
   // Re-validate on cache read, not only on write: today every URL with a
@@ -334,73 +499,159 @@ async function attemptFetchJson(
   // let an unvalidated body be served to a strict caller from cache.
   if (hit && hit.exp > now && (!validate || validate(hit.data))) return hit.data;
 
+  /** The body of a reply, checked and kept, or the failure it amounts to. */
+  const settle = (reply: Reply): unknown => {
+    if (isBusy(reply)) throw busyError(reply, url);
+    if (!reply.ok) {
+      const snippet = errorSnippet(reply.text);
+      throw new UpstreamError(`Upstream returned HTTP ${reply.status}${snippet ? `: ${snippet}` : ""}`, url, reply.status);
+    }
+    const data = JSON.parse(reply.text) as unknown;
+    if (validate && !validate(data)) throw new ShapeError("Upstream returned a response that failed shape validation", url);
+    memPut(url, { exp: now + ttlSeconds * 1000, data, bytes: reply.text.length });
+    if (copies?.holds(data)) copies.store.save(url, reply.text, reply.sentAt);
+    return data;
+  };
+  const usable = (reply: Reply): boolean => {
+    try {
+      const data = JSON.parse(reply.text) as unknown;
+      return (!validate || validate(data)) && (!copies || copies.holds(data));
+    } catch {
+      return false;
+    }
+  };
+
+  /** The stored copy, parsed, checked and marked, or undefined. Asked once. */
+  let copyAsked = false;
+  let cutShort = false;
+  const fromCopy = async (): Promise<unknown> => {
+    if (!copies || copyAsked) return undefined;
+    copyAsked = true;
+    const before = copies.store.lookups;
+    const reading = copies.store.read(url);
+    countCalls(copies.store.lookups - before);
+    if (copies.store.lookups === before) cutShort = true; // this request may look no more
+    const kept = await reading;
+    if (!kept) return undefined;
+    try {
+      const data = JSON.parse(kept.text) as unknown;
+      if ((validate && !validate(data)) || !copies.holds(data)) return undefined;
+      markCopy(data, kept.savedAt);
+      return data;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const refused = (why: string) => Object.assign(new UpstreamError(why, url), { cutShort: true });
+
   let lastErr: unknown;
-  const maxAttempts = hostSpent() || !retry ? 1 : RETRY_DELAYS_MS.length + 1;
+  const spentAtStart = hostSpent();
+  if (spentAtStart) {
+    // The copy takes the place of the attempts a spent host is still given.
+    const kept = await fromCopy();
+    if (kept !== undefined) return kept;
+    if (skipSpent || tight()) throw refused("This source has already failed to answer in this request, so it was not asked again");
+  } else if (skipSpent && tight()) {
+    throw refused("Not asked, because the rest of this request needs the calls it has left");
+  }
+  // A spent host is given one retry, because a source that drops one request in two
+  // looks the same as one that is down. Not after a timeout, which would double a
+  // wait that has already been long.
+  const maxAttempts = !retry ? 1 : spentAtStart ? 2 : RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0 && tight()) {
+      cutShort = true;
+      break;
+    }
+    if (attempt > 0 && spentAtStart && Date.now() - now >= timeoutMs) break;
     const isLastAttempt = attempt === maxAttempts - 1;
-    // The timer covers the whole attempt, body read included. It used to be
-    // cleared as soon as headers arrived, so a slow or endless body had no
-    // deadline at all.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const send = () => {
+      countCalls(1);
+      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // Each attempt is counted once, wherever it fails.
     let counted = false;
+    let waited = false;
     try {
-      const res = await doFetch(url, controller.signal, ttlSeconds, accept);
-      if (res.status === 429 || res.status >= 500) {
-        lastErr = new UpstreamError(`Upstream returned HTTP ${res.status}`, url, res.status);
-        await res.body?.cancel();
-        countFailedAttempt();
-        counted = true;
-        if (!isLastAttempt && !hostSpent()) {
-          await retryPause(attempt);
-          continue;
-        }
-        throw lastErr;
+      const first = send();
+      const prompt = await Promise.race([
+        first,
+        new Promise<typeof SLOW>((resolve) => {
+          // Every other caller keeps the plain cut-off.
+          timer = setTimeout(() => (patienceMs || copies ? resolve(SLOW) : controller.abort()), timeoutMs);
+        }),
+      ]);
+      if (prompt !== SLOW) {
+        const data = settle(prompt);
+        hostState?.set(host, 0);
+        return data;
       }
-      if (!res.ok) {
-        let snippet = "";
-        try {
-          snippet = errorSnippet(await readCapped(res, 1024, url));
-        } catch {
-          // an oversized error body is not worth reporting
-        }
-        throw new UpstreamError(`Upstream returned HTTP ${res.status}${snippet ? `: ${snippet}` : ""}`, url, res.status);
+      // A slow answer still counts against the host, even if it comes, so a
+      // batch does not wait out a slow source again and again.
+      countFailedAttempt();
+      counted = true;
+      let landed: Reply | undefined;
+      first.then((r) => (landed = r), () => {});
+      const kept = await fromCopy();
+      if (landed && !isBusy(landed) && (!landed.ok || usable(landed))) return settle(landed);
+      if (kept !== undefined) {
+        // This caller gets the copy. The request goes on, so that a source that
+        // is only slow refreshes the copy rather than being cut off every time.
+        const goesOn = copies!.store.refresh(() => {
+          const stop = setTimeout(() => controller.abort(), REFRESH_MS);
+          (stop as { unref?: () => void }).unref?.();
+          return first.then(settle).finally(() => clearTimeout(stop));
+        });
+        if (!goesOn) controller.abort();
+        return kept;
       }
-      const text = await readCapped(res, maxBytes, url);
-      const data = JSON.parse(text) as unknown;
-      if (validate && !validate(data)) {
-        lastErr = new ShapeError("Upstream returned a response that failed shape validation", url);
-        countFailedAttempt();
-        counted = true;
-        if (!isLastAttempt && !hostSpent()) {
-          await retryPause(attempt);
-          continue;
-        }
-        throw lastErr;
+      const leftMs = patienceMs - (Date.now() - now);
+      if (leftMs <= 0 || !retry || spentAtStart) {
+        controller.abort();
+        throw aborted(url);
       }
-      memPut(url, { exp: now + ttlSeconds * 1000, data, bytes: text.length });
-      hostState?.set(host, 0);
-      return data;
+      waited = true;
+      // Never more requests than the attempts this call may make.
+      return settle(await hedge(first, send, maxAttempts - attempt - 1, timeoutMs, leftMs, usable, url));
     } catch (e) {
       lastErr = e;
       // A definitive 4xx is an answer, not a failure of the host: it must never
       // arm the breaker, or one 404 would shorten every later retry.
       if (e instanceof UpstreamError && e.status && e.status < 500 && e.status !== 429) throw e;
       if (!counted) countFailedAttempt();
-      if (!isLastAttempt && !hostSpent()) {
-        await retryPause(attempt);
-        continue;
+      if (waited) {
+        // The wait or the requests ran out, so later calls to this host get the short schedule.
+        hostState?.set(host, Math.max(hostState.get(host) ?? 0, HOST_FAILURE_LIMIT));
+        break;
       }
+      if (isLastAttempt) break;
+      // Two failures and the copy is served. Asking here rather than after the last
+      // attempt means a copy found costs no more subrequests than the outage did.
+      if (attempt > 0) {
+        const kept = await fromCopy();
+        if (kept !== undefined) return kept;
+      }
+      // Always, even when other calls have spent the host meanwhile. Four claims
+      // failing together would otherwise use up every attempt inside a second, and
+      // a source that is back a moment later would never be seen to answer.
+      await retryPause(attempt);
     } finally {
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
+      if (waited) controller.abort(); // the request that lost
     }
   }
+  const kept = await fromCopy();
+  if (kept !== undefined) return kept;
   if (lastErr instanceof ShapeError) throw lastErr;
   if (lastErr instanceof Error) {
-    throw lastErr instanceof UpstreamError
+    const failure = lastErr instanceof UpstreamError
       ? lastErr
       : new UpstreamError(`Failed to reach upstream: ${lastErr.message}`, url);
+    if (cutShort) failure.cutShort = true;
+    throw failure;
   }
   throw new UpstreamError("Failed to reach upstream", url);
 }
@@ -416,7 +667,7 @@ async function attemptFetchJson(
 export function memoFetchJson(
   memo: Map<string, Promise<unknown>>,
   url: string,
-  opts?: { ttlSeconds?: number; timeoutMs?: number; validate?: (data: unknown) => boolean },
+  opts?: { ttlSeconds?: number; timeoutMs?: number; validate?: (data: unknown) => boolean; countIn?: Map<string, number> },
 ): Promise<unknown> {
   let p = memo.get(url);
   if (!p) {

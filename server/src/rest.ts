@@ -340,7 +340,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       // Divergence state can change as either source revises; keep the cache short.
       // A comparison that lost a source to an outage is not cached, or the outage
       // outlives itself. A source that publishes nothing here is not an outage.
-      return json(200, result, result.results.some((r) => !r.ok && !r.no_published_data) ? 0 : 3600);
+      return json(200, result, result.results.some((r) => (!r.ok && !r.no_published_data) || r.stored_copy) ? 0 : 3600);
     }
 
     if (path === "/v1/status") {
@@ -366,9 +366,13 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
           probes[name] = { ok: false, ms: cached ? null : Date.now() - t0, cached };
         }
       };
+      // The World Bank's edge keeps an answer for a day, so a fixed URL stays green
+      // while every series outside that cache is timing out, as on 16 December
+      // 2026. A page size that changes every two minutes asks the data service.
+      const wbProbe = `https://api.worldbank.org/v2/country/USA/indicator/NY.GDP.MKTP.CD?format=json&mrv=1&per_page=${1000 + (Math.floor(Date.now() / 120_000) % 5040)}`;
       await Promise.all([
-        probe("worldbank", "https://api.worldbank.org/v2/country/USA?format=json", async () => {
-          await fetchJson("https://api.worldbank.org/v2/country/USA?format=json", { ttlSeconds: 120, timeoutMs: 5000 });
+        probe("worldbank", wbProbe, async () => {
+          await fetchJson(wbProbe, { ttlSeconds: 120, timeoutMs: 5000 });
           return true;
         }),
         probe("imf_datamapper", "https://www.imf.org/external/datamapper/api/v1/regions", async () => {
@@ -419,7 +423,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         version: SERVER_VERSION,
         status: allOk ? "ok" : "degraded",
         upstreams: probes,
-        note: "Upstream probes are cached ~120s and a cached probe reports ms:null with cached:true, so a green row is never mistaken for a fresh measurement. Each hits the cheapest real endpoint for that source (never HEAD, BIS 500s on HEAD). 'degraded' means at least one of the seven probed upstreams is unreachable right now: the World Bank, IMF DataMapper, DBnomics, BIS, the ECB Data Portal, ECB reference rates via Frankfurter (fx_convert), and the CaribStat origin serving the ECCB and Central Bank of Barbados series. The dated-WEO-vintage endpoint used only by as_of and the revision probe is not measured here. Fallback chains may still serve affected indicators, with fallback_used disclosed per response.",
+        note: "Upstream probes are cached ~120s and a cached probe reports ms:null with cached:true, so a green row is never mistaken for a fresh measurement. Each hits the cheapest real endpoint for that source (never HEAD, BIS 500s on HEAD). 'degraded' means at least one of the seven probed upstreams is unreachable, or slower than five seconds, right now: the World Bank, IMF DataMapper, DBnomics, BIS, the ECB Data Portal, ECB reference rates via Frankfurter (fx_convert), and the CaribStat origin serving the ECCB and Central Bank of Barbados series. The dated-WEO-vintage endpoint used only by as_of and the revision probe is not measured here. Affected indicators may still be served from a fallback source (fallback_used) or from StatCite's last copy, at most seven days old (stored_copy). Each response says which.",
       }, 120);
     }
 
@@ -438,7 +442,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       });
       // A fallback-sourced response must not linger in shared caches: once the
       // primary recovers, the same URL should serve the primary's value again.
-      return json(200, result, result.fallback_used ? 0 : 3600);
+      return json(200, result, result.fallback_used || result.stored_copy ? 0 : 3600);
     }
 
     if (path === "/v1/series") {
@@ -468,7 +472,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         limit: qBool(q, "latest_only") ? 1 : 120,
         strictSource: qBool(q, "strict_source"),
       });
-      return json(200, result, result.fallback_used ? 0 : 3600);
+      return json(200, result, result.fallback_used || result.stored_copy ? 0 : 3600);
     }
 
     if (path === "/v1/search") {
@@ -505,7 +509,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       // growth and the current account come from the IMF only when the World Bank
       // ANSWERED with nothing, so that snapshot is complete and cacheable. The debt
       // item's fallback can be an outage, and an outage is never cached.
-      const provisional = snapshot.sources_unavailable || snapshot.fallback_indicators?.includes("govt_debt_gdp");
+      const provisional = snapshot.sources_unavailable || snapshot.stored_copy || snapshot.fallback_indicators?.includes("govt_debt_gdp");
       return json(200, snapshot, provisional ? 0 : 3600);
     }
 
@@ -540,15 +544,13 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       });
       usage.verdict = result.verdict;
       // An unavailable revision check is an outage, so it must not outlive it.
-      return json(200, result, result.fallback_used || result.revision_check?.status === "unavailable" ? 0 : 1800);
+      return json(200, result, result.fallback_used || result.stored_copy || result.revision_check?.status === "unavailable" ? 0 : 1800);
     }
 
     if (path === "/v1/inflation") {
       rejectUnknownParams(q, ["amount", "from_year", "to_year", "country"]);
-      return json(
-        200,
-        await inflationAdjust(ctx, qNum(q, "amount", true)!, qNum(q, "from_year", true)!, qNum(q, "to_year", true)!, q.get("country") ?? "USA"),
-      );
+      const adjusted = await inflationAdjust(ctx, qNum(q, "amount", true)!, qNum(q, "from_year", true)!, qNum(q, "to_year", true)!, q.get("country") ?? "USA");
+      return adjusted.stored_copy ? json(200, adjusted, 0) : json(200, adjusted);
     }
 
     if (path === "/v1/fx") {

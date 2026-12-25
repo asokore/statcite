@@ -310,7 +310,7 @@ test("a different Accept header is never served from another flight's body", asy
   assert.ok(seen.includes("application/vnd.sdmx.data+json"), seen.join(", "));
 });
 
-test("a host that has failed a whole retry series is not retried again in the same request", async () => {
+test("a host that has failed a whole retry series gets one retry, not two, later in the same request", async () => {
   _clearMemCache();
   let calls = 0;
   globalThis.fetch = (async () => {
@@ -323,16 +323,27 @@ test("a host that has failed a whole retry series is not retried again in the sa
   await assert.rejects(fetchJson("https://dead.test/a", { timeoutMs: 200, hostState }));
   assert.equal(calls, 3, "the first call still gets its full three-attempt schedule");
 
-  // A later call in the SAME request to the same host: one attempt, not three.
+  // A later call in the SAME request to the same host: two attempts, not three.
   await assert.rejects(fetchJson("https://dead.test/b", { timeoutMs: 200, hostState }));
-  assert.equal(calls, 4, `expected one further attempt, total 4, got ${calls}`);
+  assert.equal(calls, 5, `expected two further attempts, total 5, got ${calls}`);
 
   // A different host is unaffected, and a request with its own state is too.
   await assert.rejects(fetchJson("https://other.test/a", { timeoutMs: 200, hostState }));
-  assert.equal(calls, 7);
+  assert.equal(calls, 8);
   const freshRequest = new Map<string, number>();
   await assert.rejects(fetchJson("https://dead.test/c", { timeoutMs: 200, hostState: freshRequest }));
-  assert.equal(calls, 10, "a new request gets the full schedule again");
+  assert.equal(calls, 11, "a new request gets the full schedule again");
+});
+
+test("a host that has failed out and then times out is not asked again", async () => {
+  _clearMemCache();
+  let calls = 0;
+  globalThis.fetch = ((_: unknown, init?: RequestInit) => {
+    calls += 1;
+    return new Promise((_ok, fail) => init?.signal?.addEventListener("abort", () => fail(new DOMException("cut off", "AbortError"))));
+  }) as typeof fetch;
+  await assert.rejects(fetchJson("https://slow.test/a", { timeoutMs: 40, hostState: new Map([["slow.test", 3]]) }));
+  assert.equal(calls, 1, "a second wait as long as the first is not worth it");
 });
 
 test("a 404 never arms the breaker: it is an answer about the series, not the host", async () => {

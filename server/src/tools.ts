@@ -14,7 +14,7 @@ import { INDICATORS, searchIndicatorDefs } from "./core/indicators.ts";
 import { ECCU_ISO3, eccbRelated } from "./core/eccb-related.ts";
 import { CARIBSTAT_ENABLED, PROVIDER_HOME, searchCaribstat } from "./adapters/caribstat.ts";
 import { parseTransform } from "./core/transforms.ts";
-import { UpstreamError, ShapeError } from "./core/upstream.ts";
+import { UpstreamError, ShapeError, claimsStillWaiting, claimsWaiting, hostStateOf } from "./core/upstream.ts";
 import { recordUsage, indicatorLabel, countryLabel, verdictLabel, type Outcome, seriesIdCountry } from "./core/analytics.ts";
 import { quoteInput } from "./core/text.ts";
 import { LIMITATION_CODES } from "./core/limitations.ts";
@@ -70,6 +70,7 @@ const SERIES_OUTPUT_SCHEMA = {
     notes: { type: "array", items: { type: "string" } },
     fallback_used: { type: "boolean" },
     fallback_reason: { type: "string", enum: ["transient", "definitive"] },
+    stored_copy: { type: "boolean" },
     stale_primary: { type: "boolean" },
     stale_primary_years: { type: "number" },
     stale_primary_unqueried: { type: "array", items: { type: "string" } },
@@ -326,7 +327,7 @@ function claimFailure(claim: ClaimSpec, e: unknown): ClaimResult {
     return {
       ok: false,
       claim,
-      error: `Upstream data source problem: ${e.message} Usually transient, retry shortly.`,
+      error: `Upstream data source problem: ${e.message}${/[.!?]$/.test(e.message) ? "" : "."} Usually transient, retry shortly.`,
       code: "upstream_unavailable",
       details: { upstream_url: e.url },
     };
@@ -345,12 +346,31 @@ function claimFailure(claim: ClaimSpec, e: unknown): ClaimResult {
 
 export async function runVerifyClaims(ctx: Ctx, claimsRaw: unknown, strictSource = false): Promise<VerifyClaimsResult> {
   const claims = parseClaims(claimsRaw);
+  // The calls left are shared out by how many claims have still to get their figure.
+  // In a JSON-RPC batch, later messages have calls kept for them as well.
+  const later = claimsStillWaiting(hostStateOf(ctx));
+  const waiting = new Set(claims);
+  const done = (claim: (typeof claims)[number]) => {
+    waiting.delete(claim);
+    claimsWaiting(hostStateOf(ctx), later + waiting.size);
+  };
+  claimsWaiting(hostStateOf(ctx), later + waiting.size);
+  const unchecked = new Set<ClaimSpec>();
+  const params = (claim: ClaimSpec) => ({ ...claim, strict_source: strictSource });
   const results = await mapLimit(claims, CLAIM_CONCURRENCY, async (claim): Promise<ClaimResult> => {
     try {
-      return { ok: true, claim, verification: await verifyStat(ctx, { ...claim, strict_source: strictSource }) };
+      return { ok: true, claim, verification: await verifyStat(ctx, params(claim), { answered: () => done(claim), unchecked: () => unchecked.add(claim) }) };
     } catch (e) {
       return claimFailure(claim, e);
+    } finally {
+      done(claim);
     }
+  });
+  // Now that every claim has its figure, whatever calls are left can go to the
+  // previous editions passed over on the way. The figure itself is in memory.
+  await mapLimit([...unchecked], CLAIM_CONCURRENCY, async (claim) => {
+    const again = await verifyStat(ctx, params(claim)).catch(() => undefined);
+    if (again?.revision_check?.status === "checked") results[claims.indexOf(claim)] = { ok: true, claim, verification: again };
   });
   const summary = { total: claims.length, match: 0, close: 0, mismatch: 0, cannot_verify: 0, error: 0 };
   let projections = 0;
@@ -390,7 +410,7 @@ export const TOOLS: ToolDef[] = [
         strict_source: {
           type: "boolean",
           description:
-            "Reproducibility mode: if the primary source fails, return an error instead of silently serving the fallback source (a fallback can report a different value for the same nominal indicator). Default false; fallback responses always carry fallback_used=true and a disclosure note.",
+            "Reproducibility mode: if the primary source fails, return an error instead of silently serving the fallback source (a fallback can report a different value for the same nominal indicator). StatCite's stored copy of the primary itself can still be served, marked stored_copy=true. Default false; fallback responses always carry fallback_used=true and a disclosure note.",
         },
       },
       required: ["indicator", "country"],
@@ -429,7 +449,7 @@ export const TOOLS: ToolDef[] = [
         strict_source: {
           type: "boolean",
           description:
-            "Reproducibility mode: never verify against a fallback source, error instead if the primary source fails. Default false; without it, a verify served from a transient-failure fallback returns cannot_verify with the fallback value as indicative (fallback_used=true), while a fallback for a series the primary permanently lacks (e.g. Taiwan in WDI) is judged normally with disclosure.",
+            "Reproducibility mode: never verify against a fallback source, error instead if the primary source fails. StatCite's stored copy of the primary itself can still be used, marked stored_copy=true. Default false; without it, a verify served from a transient-failure fallback returns cannot_verify with the fallback value as indicative (fallback_used=true), while a fallback for a series the primary permanently lacks (e.g. Taiwan in WDI) is judged normally with disclosure.",
         },
         as_of: {
           type: "string",
@@ -478,7 +498,7 @@ export const TOOLS: ToolDef[] = [
         tolerance_pct: args.tolerance_pct != null ? num(args, "tolerance_pct") : undefined,
         strict_source: args.strict_source === true,
         as_of: str(args, "as_of", false) || undefined,
-      }),
+      }, { answered: () => claimsWaiting(hostStateOf(ctx), claimsStillWaiting(hostStateOf(ctx)) - 1) }),
   },
   {
     name: "verify_claims",
@@ -632,7 +652,7 @@ export const TOOLS: ToolDef[] = [
     name: "country_snapshot",
     title: "Country snapshot, headline indicators with citations",
     description:
-      "One call for a country's headline economic picture: GDP, GDP growth, GDP per capita, inflation, unemployment, population, current account, trade openness, FDI, life expectancy (World Bank) plus general government debt (IMF DataMapper API, current vintage). Each value carries its own citation. Ideal for country briefs and report openers.",
+      "One call for a country's headline economic picture: GDP, GDP growth, GDP per capita, inflation, unemployment, population, current account, trade openness, FDI, life expectancy (World Bank, with the IMF's figure for growth or the current account where the World Bank publishes none) plus general government debt (IMF DataMapper API, current vintage). Eastern Caribbean economies also get central bank figures. Each value carries its own citation. Ideal for country briefs and report openers.",
     inputSchema: {
       type: "object",
       properties: { country: { type: "string", description: "ISO3/ISO2 code or English name." } },
@@ -796,7 +816,7 @@ export const TOOLS: ToolDef[] = [
     name: "fetch",
     title: "Fetch (deep-research compatible)",
     description:
-      "Fetch full data for a result id returned by search (format: 'indicator/<key>/<ISO3>'). Returns the recent observations and the full citation as text.",
+      "Fetch full data for a result id returned by search: 'indicator/<key>/<ISO3>', or a central bank series id starting 'caribstat/'. Returns the recent observations and the full citation as text.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },

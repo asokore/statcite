@@ -14,8 +14,26 @@ var ToolError = class extends Error {
 function nowIso(ctx) {
   return (ctx.now ? ctx.now() : /* @__PURE__ */ new Date()).toISOString();
 }
+function citeCtx(ctx, copiedAt) {
+  return copiedAt ? { ...ctx, now: () => copiedAt } : ctx;
+}
 function today(ctx) {
   return nowIso(ctx).slice(0, 10);
+}
+
+// ../server/src/core/copies.ts
+var COPY_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
+var COPY_MAX_CHARS = 512 * 1024;
+var copied = /* @__PURE__ */ new WeakMap();
+function markCopy(data, savedAt) {
+  if (data && typeof data === "object") copied.set(data, savedAt);
+}
+function copyDateOf(data) {
+  const at = data && typeof data === "object" ? copied.get(data) : void 0;
+  return at === void 0 ? void 0 : new Date(at);
+}
+function storedCopyNote(source, copiedAt) {
+  return `${source} did not answer this request, so this is the copy StatCite read from it on ${copiedAt.toISOString().slice(0, 10)}. A later revision would not show here. Ask again once the source is back for its current figure.`;
 }
 
 // ../server/src/core/countries.ts
@@ -1011,6 +1029,9 @@ function redactUrl(url) {
 }
 var UpstreamError = class extends Error {
   status;
+  /** Given up early because of what the asking request had already spent, so it
+   * is no verdict on the source for anybody else. */
+  cutShort;
   url;
   constructor(message, url, status) {
     super(redactUrl(message));
@@ -1019,6 +1040,9 @@ var UpstreamError = class extends Error {
     this.status = status;
   }
 };
+function copyFallsShort(name, url) {
+  return new UpstreamError(`The source did not answer this request, and StatCite's stored copy does not hold what was asked (${name})`, url);
+}
 function doFetch(url, signal, ttlSeconds, accept) {
   return fetch(url, {
     // `accept` is overridable because some official APIs content-negotiate
@@ -1084,12 +1108,18 @@ function memPut(url, entry) {
 var RETRY_DELAYS_MS = [300, 900];
 var retryDelayScale = 1;
 function retryPause(attempt) {
+  if (retryDelayScale === 0) return Promise.resolve();
   return new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt] * retryDelayScale));
 }
 var HOST_FAILURE_LIMIT = RETRY_DELAYS_MS.length + 1;
 function hostStateOf(ctx) {
   return ctx._hostState ??= /* @__PURE__ */ new Map();
 }
+var CALLS = "*calls";
+var FAILURES = "*failures";
+var WAITING = "*waiting";
+var CALL_LIMIT = 50;
+var CALL_SLACK = 6;
 function hostKey(url) {
   try {
     return new URL(url).host;
@@ -1112,12 +1142,13 @@ var ShapeError = class extends Error {
 var inflight = /* @__PURE__ */ new Map();
 var FLIGHT_SLACK_MS = 500;
 var MAX_FLIGHT_JOINS = 2;
-function flightLimitMs(timeoutMs, retry) {
+function flightLimitMs(timeoutMs, retry, patienceMs = 0) {
   if (!retry) return timeoutMs + FLIGHT_SLACK_MS;
   const pauses = RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) * retryDelayScale;
-  return (RETRY_DELAYS_MS.length + 1) * timeoutMs + pauses + FLIGHT_SLACK_MS;
+  return Math.max((RETRY_DELAYS_MS.length + 1) * timeoutMs + pauses, patienceMs) + FLIGHT_SLACK_MS;
 }
 var FLIGHT_ABANDONED = {};
+var SLOW = "slow";
 async function joinFlight(promise, leftMs) {
   if (leftMs <= 0) return FLIGHT_ABANDONED;
   let timer = null;
@@ -1133,8 +1164,9 @@ async function joinFlight(promise, leftMs) {
   }
 }
 async function fetchJson(url, opts = {}) {
-  const { ttlSeconds = 21600, timeoutMs = 8e3, validate, accept, maxBytes = MAX_UPSTREAM_BYTES, hostState, retry = true } = opts;
-  const key = JSON.stringify([ttlSeconds, timeoutMs, maxBytes, accept ?? "", url]);
+  const { ttlSeconds = 21600, timeoutMs = 8e3, validate, accept, maxBytes = MAX_UPSTREAM_BYTES, retry = true, patienceMs = 0, copies, skipSpent = false } = opts;
+  const spent = (opts.hostState?.get(hostKey(url)) ?? 0) >= HOST_FAILURE_LIMIT;
+  const key = JSON.stringify([ttlSeconds, timeoutMs, maxBytes, accept ?? "", patienceMs, copies ? 1 : 0, skipSpent ? 1 : 0, spent ? 1 : 0, url]);
   for (let joins = 0, flight = inflight.get(key); flight && joins < MAX_FLIGHT_JOINS; joins++, flight = inflight.get(key)) {
     try {
       const data = await joinFlight(flight.promise, flight.deadline - Date.now());
@@ -1144,13 +1176,18 @@ async function fetchJson(url, opts = {}) {
       }
       if (!validate || validate(data)) return data;
     } catch (e) {
+      if (e instanceof UpstreamError && e.cutShort && flight.owner !== opts.hostState) {
+        if (inflight.get(key) === flight) inflight.delete(key);
+        continue;
+      }
       if (e instanceof UpstreamError) throw e;
     }
     break;
   }
   const started = {
-    promise: attemptFetchJson(url, { ttlSeconds, timeoutMs, validate, accept, maxBytes, hostState, retry }),
-    deadline: Date.now() + flightLimitMs(timeoutMs, retry)
+    promise: attemptFetchJson(url, opts),
+    deadline: Date.now() + flightLimitMs(timeoutMs, retry, patienceMs),
+    owner: opts.hostState
   };
   inflight.set(key, started);
   try {
@@ -1159,6 +1196,67 @@ async function fetchJson(url, opts = {}) {
     if (inflight.get(key) === started) inflight.delete(key);
   }
 }
+var isBusy = (r) => r.status === 429 || r.status >= 500;
+async function requestOnce(url, signal, ttlSeconds, accept, maxBytes) {
+  const res = await doFetch(url, signal, ttlSeconds, accept);
+  const reply = { status: res.status, ok: res.ok, text: "", sentAt: sentAt(res) };
+  if (isBusy(reply)) await res.body?.cancel();
+  else if (res.ok) reply.text = await readCapped(res, maxBytes, url);
+  else reply.text = await readCapped(res, 1024, url).catch(() => "");
+  return reply;
+}
+function sentAt(res) {
+  const age = Number(res.headers.get("age"));
+  return Date.now() - (Number.isFinite(age) && age > 0 ? age * 1e3 : 0);
+}
+var REFRESH_MS = 25e3;
+var aborted = (url) => new UpstreamError("Failed to reach upstream: The operation was aborted", url);
+var busyError = (r, url) => new UpstreamError(`Upstream returned HTTP ${r.status}`, url, r.status);
+function hedge(first, send, extra, everyMs, ms, usable, url) {
+  return new Promise((resolve, reject) => {
+    let open = 0;
+    let done = false;
+    let spare;
+    let err;
+    let next;
+    const end = (finish) => {
+      if (done) return;
+      done = true;
+      clearTimeout(limit);
+      clearTimeout(next ?? null);
+      finish();
+    };
+    const giveUp = () => end(() => spare ? resolve(spare) : reject(err ?? aborted(url)));
+    const limit = setTimeout(giveUp, ms);
+    const another = () => {
+      extra--;
+      watch(send());
+      schedule(everyMs);
+    };
+    const schedule = (inMs) => {
+      clearTimeout(next ?? null);
+      if (extra > 0) next = setTimeout(another, inMs);
+    };
+    const failed = (e) => {
+      open--;
+      if (done) return;
+      err ??= e;
+      if (extra > 0) schedule(RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] * retryDelayScale);
+      else if (open === 0) giveUp();
+    };
+    const watch = (request) => {
+      open++;
+      request.then((r) => {
+        if (isBusy(r)) return failed(busyError(r, url));
+        if (!r.ok || usable(r)) return end(() => resolve(r));
+        spare ??= r;
+        failed(void 0);
+      }, failed);
+    };
+    watch(first);
+    if (extra > 0) another();
+  });
+}
 async function attemptFetchJson(url, {
   ttlSeconds = 21600,
   timeoutMs = 8e3,
@@ -1166,72 +1264,152 @@ async function attemptFetchJson(url, {
   accept,
   maxBytes = MAX_UPSTREAM_BYTES,
   hostState,
-  retry = true
+  retry = true,
+  patienceMs = 0,
+  copies,
+  skipSpent = false,
+  countIn = hostState
 } = {}) {
   const host = hostKey(url);
   const hostSpent = () => hostState !== void 0 && (hostState.get(host) ?? 0) >= HOST_FAILURE_LIMIT;
-  const countFailedAttempt = () => hostState?.set(host, (hostState.get(host) ?? 0) + 1);
+  const countCalls = (n) => countIn?.set(CALLS, (countIn.get(CALLS) ?? 0) + n);
+  const countFailedAttempt = () => [host, FAILURES].forEach((k) => hostState?.set(k, (hostState.get(k) ?? 0) + 1));
+  const tight = () => {
+    const count = (k) => hostState?.get(k) ?? 0;
+    const each = skipSpent && count(FAILURES) > 0 ? 3 : 2;
+    return count(CALLS) + each * count(WAITING) > CALL_LIMIT - (skipSpent ? CALL_SLACK : 0);
+  };
   const hit = mem.get(url);
   const now = Date.now();
   if (hit && hit.exp > now && (!validate || validate(hit.data))) return hit.data;
+  const settle = (reply) => {
+    if (isBusy(reply)) throw busyError(reply, url);
+    if (!reply.ok) {
+      const snippet = errorSnippet(reply.text);
+      throw new UpstreamError(`Upstream returned HTTP ${reply.status}${snippet ? `: ${snippet}` : ""}`, url, reply.status);
+    }
+    const data = JSON.parse(reply.text);
+    if (validate && !validate(data)) throw new ShapeError("Upstream returned a response that failed shape validation", url);
+    memPut(url, { exp: now + ttlSeconds * 1e3, data, bytes: reply.text.length });
+    if (copies?.holds(data)) copies.store.save(url, reply.text, reply.sentAt);
+    return data;
+  };
+  const usable = (reply) => {
+    try {
+      const data = JSON.parse(reply.text);
+      return (!validate || validate(data)) && (!copies || copies.holds(data));
+    } catch {
+      return false;
+    }
+  };
+  let copyAsked = false;
+  let cutShort = false;
+  const fromCopy = async () => {
+    if (!copies || copyAsked) return void 0;
+    copyAsked = true;
+    const before = copies.store.lookups;
+    const reading = copies.store.read(url);
+    countCalls(copies.store.lookups - before);
+    if (copies.store.lookups === before) cutShort = true;
+    const kept2 = await reading;
+    if (!kept2) return void 0;
+    try {
+      const data = JSON.parse(kept2.text);
+      if (validate && !validate(data) || !copies.holds(data)) return void 0;
+      markCopy(data, kept2.savedAt);
+      return data;
+    } catch {
+      return void 0;
+    }
+  };
+  const refused = (why) => Object.assign(new UpstreamError(why, url), { cutShort: true });
   let lastErr;
-  const maxAttempts = hostSpent() || !retry ? 1 : RETRY_DELAYS_MS.length + 1;
+  const spentAtStart = hostSpent();
+  if (spentAtStart) {
+    const kept2 = await fromCopy();
+    if (kept2 !== void 0) return kept2;
+    if (skipSpent || tight()) throw refused("This source has already failed to answer in this request, so it was not asked again");
+  } else if (skipSpent && tight()) {
+    throw refused("Not asked, because the rest of this request needs the calls it has left");
+  }
+  const maxAttempts = !retry ? 1 : spentAtStart ? 2 : RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0 && tight()) {
+      cutShort = true;
+      break;
+    }
+    if (attempt > 0 && spentAtStart && Date.now() - now >= timeoutMs) break;
     const isLastAttempt = attempt === maxAttempts - 1;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const send = () => {
+      countCalls(1);
+      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes);
+    };
+    let timer;
     let counted = false;
+    let waited = false;
     try {
-      const res = await doFetch(url, controller.signal, ttlSeconds, accept);
-      if (res.status === 429 || res.status >= 500) {
-        lastErr = new UpstreamError(`Upstream returned HTTP ${res.status}`, url, res.status);
-        await res.body?.cancel();
-        countFailedAttempt();
-        counted = true;
-        if (!isLastAttempt && !hostSpent()) {
-          await retryPause(attempt);
-          continue;
-        }
-        throw lastErr;
+      const first = send();
+      const prompt = await Promise.race([
+        first,
+        new Promise((resolve) => {
+          timer = setTimeout(() => patienceMs || copies ? resolve(SLOW) : controller.abort(), timeoutMs);
+        })
+      ]);
+      if (prompt !== SLOW) {
+        const data = settle(prompt);
+        hostState?.set(host, 0);
+        return data;
       }
-      if (!res.ok) {
-        let snippet = "";
-        try {
-          snippet = errorSnippet(await readCapped(res, 1024, url));
-        } catch {
-        }
-        throw new UpstreamError(`Upstream returned HTTP ${res.status}${snippet ? `: ${snippet}` : ""}`, url, res.status);
+      countFailedAttempt();
+      counted = true;
+      let landed;
+      first.then((r) => landed = r, () => {
+      });
+      const kept2 = await fromCopy();
+      if (landed && !isBusy(landed) && (!landed.ok || usable(landed))) return settle(landed);
+      if (kept2 !== void 0) {
+        const goesOn = copies.store.refresh(() => {
+          const stop = setTimeout(() => controller.abort(), REFRESH_MS);
+          stop.unref?.();
+          return first.then(settle).finally(() => clearTimeout(stop));
+        });
+        if (!goesOn) controller.abort();
+        return kept2;
       }
-      const text = await readCapped(res, maxBytes, url);
-      const data = JSON.parse(text);
-      if (validate && !validate(data)) {
-        lastErr = new ShapeError("Upstream returned a response that failed shape validation", url);
-        countFailedAttempt();
-        counted = true;
-        if (!isLastAttempt && !hostSpent()) {
-          await retryPause(attempt);
-          continue;
-        }
-        throw lastErr;
+      const leftMs = patienceMs - (Date.now() - now);
+      if (leftMs <= 0 || !retry || spentAtStart) {
+        controller.abort();
+        throw aborted(url);
       }
-      memPut(url, { exp: now + ttlSeconds * 1e3, data, bytes: text.length });
-      hostState?.set(host, 0);
-      return data;
+      waited = true;
+      return settle(await hedge(first, send, maxAttempts - attempt - 1, timeoutMs, leftMs, usable, url));
     } catch (e) {
       lastErr = e;
       if (e instanceof UpstreamError && e.status && e.status < 500 && e.status !== 429) throw e;
       if (!counted) countFailedAttempt();
-      if (!isLastAttempt && !hostSpent()) {
-        await retryPause(attempt);
-        continue;
+      if (waited) {
+        hostState?.set(host, Math.max(hostState.get(host) ?? 0, HOST_FAILURE_LIMIT));
+        break;
       }
+      if (isLastAttempt) break;
+      if (attempt > 0) {
+        const kept2 = await fromCopy();
+        if (kept2 !== void 0) return kept2;
+      }
+      await retryPause(attempt);
     } finally {
-      clearTimeout(timer);
+      if (timer !== void 0) clearTimeout(timer);
+      if (waited) controller.abort();
     }
   }
+  const kept = await fromCopy();
+  if (kept !== void 0) return kept;
   if (lastErr instanceof ShapeError) throw lastErr;
   if (lastErr instanceof Error) {
-    throw lastErr instanceof UpstreamError ? lastErr : new UpstreamError(`Failed to reach upstream: ${lastErr.message}`, url);
+    const failure = lastErr instanceof UpstreamError ? lastErr : new UpstreamError(`Failed to reach upstream: ${lastErr.message}`, url);
+    if (cutShort) failure.cutShort = true;
+    throw failure;
   }
   throw new UpstreamError("Failed to reach upstream", url);
 }
@@ -1271,6 +1449,9 @@ function notPublishedError(apiUrl, countryCode, indicatorId) {
   err.wbParameterRefusal = true;
   return err;
 }
+var PATIENCE_MS = 25e3;
+var hasRows = (d) => Array.isArray(d) && Array.isArray(d[1]) && d[1].some((r) => r?.value != null);
+var copyUse = (store) => store ? { store, holds: hasRows } : void 0;
 function parseEnvelope(data, apiUrl, ctx = {}) {
   if (!Array.isArray(data)) throw new ToolError("World Bank API returned an unexpected payload", { api_url: apiUrl });
   const first = data[0];
@@ -1292,9 +1473,9 @@ function parseEnvelope(data, apiUrl, ctx = {}) {
   const usable = Array.isArray(rows) ? rows.filter((r) => r && typeof r === "object" && typeof r.date === "string" && typeof r.indicator?.id === "string" && r.country && typeof r.country === "object") : [];
   return { meta: first ?? {}, rows: usable };
 }
-async function wbIndicatorIsUnknown(indicatorId) {
+async function wbIndicatorIsUnknown(indicatorId, countIn) {
   try {
-    const d = await fetchJson(`${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json`, { ttlSeconds: 86400 });
+    const d = await fetchJson(`${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json`, { ttlSeconds: 86400, countIn });
     const first = Array.isArray(d) ? d[0] : void 0;
     return Boolean(first?.message?.some((m) => m.id === "120" || /invalid value/i.test(m.key ?? "")));
   } catch {
@@ -1307,13 +1488,13 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
   let parsed;
   const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
-  const data = known ? void 0 : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
+  const data = known ? void 0 : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
   try {
     if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
   } catch (e) {
     if (opts.checkIndicatorOnRefusal && e.wbParameterRefusal) {
-      if (await wbIndicatorIsUnknown(indicatorId)) {
+      if (await wbIndicatorIsUnknown(indicatorId, opts.hostState)) {
         throw new ToolError(
           `Unknown World Bank indicator code '${indicatorId}'. The World Bank does not recognise it, so this is not a coverage gap. Check the code at https://data.worldbank.org/indicator, or find a registry key with search_indicators.`,
           { indicator: indicatorId, unknown_indicator: true, api_url: `${BASE}/indicator/${encodeURIComponent(indicatorId)}?format=json` }
@@ -1339,6 +1520,7 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
     countryIso3: sorted[0].countryiso3code || countryCode.toUpperCase(),
     countryName: sorted[0].country.value,
     observations: sorted.map((r) => ({ period: r.date, value: r.value })),
+    copiedAt: copyDateOf(data),
     lastUpdated: typeof meta.lastupdated === "string" ? meta.lastupdated : void 0,
     apiUrl
   };
@@ -1349,7 +1531,7 @@ async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${joined}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
+  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
   const { meta, rows } = parseEnvelope(data, apiUrl, { countryCode, indicatorId: indicatorIds.join(";") });
   const out = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -1362,6 +1544,7 @@ async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
         countryIso3: r.countryiso3code || countryCode.toUpperCase(),
         countryName: r.country.value,
         observations: [],
+        copiedAt: copyDateOf(data),
         lastUpdated: typeof meta.lastupdated === "string" ? meta.lastupdated : void 0,
         apiUrl
       };
@@ -1375,12 +1558,18 @@ async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
 
 // ../server/src/adapters/dbnomics.ts
 var BASE2 = "https://api.db.nomics.world/v22";
+var hasValue = (d) => d?.series?.docs?.some((doc) => doc.value?.some((v) => v != null && v !== "" && Number.isFinite(Number(v)))) ?? false;
 function dbnomicsSeriesApiUrl(providerCode, datasetCode, seriesCode) {
   return `${BASE2}/series/${encodeURIComponent(providerCode)}/${encodeURIComponent(datasetCode)}/${encodeURIComponent(seriesCode)}?observations=1`;
 }
 async function fetchDbnomicsSeries(providerCode, datasetCode, seriesCode, opts = {}) {
   const apiUrl = dbnomicsSeriesApiUrl(providerCode, datasetCode, seriesCode);
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState });
+  const data = await fetchJson(apiUrl, {
+    ttlSeconds: 21600,
+    hostState: opts.hostState,
+    copies: opts.copies && { store: opts.copies, holds: hasValue },
+    skipSpent: opts.skipSpent
+  });
   const docs = data.series?.docs ?? [];
   if (docs.length === 0) {
     throw new ToolError(
@@ -1404,7 +1593,8 @@ async function fetchDbnomicsSeries(providerCode, datasetCode, seriesCode, opts =
     seriesName: doc.series_name,
     frequency: doc["@frequency"],
     observations,
-    apiUrl
+    apiUrl,
+    copiedAt: copyDateOf(data)
   };
 }
 async function searchDbnomicsDatasets(query, limit = 5) {
@@ -1560,7 +1750,8 @@ async function fetchDataMapperMetadata(ctx) {
   try {
     const data = await memoFetchJson(memo(ctx), METADATA_URL, {
       ttlSeconds: METADATA_TTL_SECONDS,
-      validate: isIndicatorsEnvelope
+      validate: isIndicatorsEnvelope,
+      countIn: hostStateOf(ctx)
     });
     return data.indicators;
   } catch {
@@ -1572,7 +1763,7 @@ async function fetchDataMapperSeries(ctx, code, dataset, countryIso3, now = /* @
   const ttl = isWithinReleaseWindow(now) ? RELEASE_WINDOW_TTL_SECONDS : VALUES_TTL_SECONDS;
   let data;
   try {
-    data = await memoFetchJson(memo(ctx), url, { ttlSeconds: ttl, validate: (d) => isValuesEnvelope(d, code) });
+    data = await memoFetchJson(memo(ctx), url, { ttlSeconds: ttl, validate: (d) => isValuesEnvelope(d, code), countIn: hostStateOf(ctx) });
   } catch (e) {
     if (e instanceof ShapeError) {
       const meta = await fetchDataMapperMetadata(ctx);
@@ -1973,6 +2164,10 @@ function monthsBetween(latestPeriod, now) {
   const mo = m[2] ? parseInt(m[2], 10) : 12;
   return (now.getUTCFullYear() - y) * 12 + (now.getUTCMonth() + 1 - mo);
 }
+var hasValue2 = (d) => {
+  const first = Object.values(pickRoot(d)?.dataSets?.[0]?.series ?? {})[0];
+  return Object.values(first?.observations ?? {}).some((o) => Array.isArray(o) && o[0] != null && o[0] !== "");
+};
 async function fetchSdmxSeries(provider, flow, key, opts = {}) {
   const lastN = opts.lastN ?? 60;
   const withAttributes = provider === "IMF" && opts.attributes === true;
@@ -1981,11 +2176,14 @@ async function fetchSdmxSeries(provider, flow, key, opts = {}) {
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8e3,
     ...opts.hostState ? { hostState: opts.hostState } : {},
+    ...opts.countIn ? { countIn: opts.countIn } : {},
+    skipSpent: opts.skipSpent,
     // BIS content-negotiates SDMX-JSON ONLY via this vendor media type; with a
     // plain application/json Accept it returns XML with a 200. The URL also
     // carries ?format=sdmx-json, which works but is absent from the published
     // OpenAPI spec — the header is the contractual path, the param the belt.
     ...provider === "BIS" ? { accept: "application/vnd.sdmx.data+json" } : {},
+    copies: opts.copies && { store: opts.copies, holds: hasValue2 },
     // Shape validation doubles as the XML guard: an XML body never parses to
     // an object carrying these keys, and a 200-with-XML would otherwise be
     // cached and reparsed forever.
@@ -2017,15 +2215,16 @@ async function fetchSdmxSeries(provider, flow, key, opts = {}) {
     observations,
     name: structure?.name,
     apiUrl,
+    copiedAt: copyDateOf(body),
     // The attributes belong to the same series the observations were read from.
     ...withAttributes ? { groupAttributes: readGroupAttributes(root, structure, Object.keys(seriesMap)[0] ?? "") } : {}
   };
   const latest = provider === "IMF" ? void 0 : observations.filter((o) => o.value != null).at(-1);
   if (latest) {
-    const lag = monthsBetween(latest.period, opts.now ?? /* @__PURE__ */ new Date());
+    const lag = monthsBetween(latest.period, out.copiedAt ?? opts.now ?? /* @__PURE__ */ new Date());
     const budget = stalenessBudgetMonths(key.split(".")[0] ?? "M");
     if (lag > budget) {
-      out.stalenessNote = `Upstream freshness warning: the newest published observation for this ${provider} series is ${latest.period}, about ${lag} months old, beyond the ${budget}-month expectation for its frequency. The source is returning data successfully but may have stopped updating this flow. Treat the latest value as possibly superseded and check the provider directly.`;
+      out.stalenessNote = `Upstream freshness warning: the newest published observation for this ${provider} series ${out.copiedAt ? "in the stored copy " : ""}is ${latest.period}, about ${lag} months old${out.copiedAt ? " when the copy was read" : ""}, beyond the ${budget}-month expectation for its frequency. ` + (out.copiedAt ? "The source may have stopped updating this flow. " : "The source is returning data successfully but may have stopped updating this flow. ") + "Treat the latest value as possibly superseded and check the provider directly.";
     }
   }
   return out;
@@ -2147,7 +2346,7 @@ function canonicalCaribstatBase(p) {
   return p.provider === "CBB" ? `caribstat/CBB/${p.table}/${p.sheet}` : `caribstat/${p.provider}/${p.table}/${p.iso3}.${p.freq}`;
 }
 function withOccurrence(row, n, total) {
-  return total > 1 ? { ...row, label: `${row.label} [${n} of ${total}]` } : row;
+  return total > 1 || !row.label.trim() ? { ...row, label: `${row.label} [${n} of ${total}]` } : row;
 }
 function docRef(d) {
   return d.table_id || [d.category, d.sheet].filter(Boolean).join("/") || d.source_id || "unknown table";
@@ -2169,7 +2368,7 @@ function rowNames(doc, spans = false) {
   for (const s of doc.series) total.set(s.label, (total.get(s.label) ?? 0) + 1);
   const seen = /* @__PURE__ */ new Map();
   return doc.series.map((s) => {
-    if (total.get(s.label) === 1) return s.label;
+    if (total.get(s.label) === 1 && s.label.trim()) return s.label;
     const n = (seen.get(s.label) ?? 0) + 1;
     seen.set(s.label, n);
     return `${s.label}[${n}]${spans ? ` (${rowSpan(s)})` : ""}`;
@@ -2199,7 +2398,9 @@ function selectRow(doc, want) {
   const trimmed = want.trim().replace(/(\[\d+\]) \([^()]{1,40}\)$/, "$1");
   const occ = /\[(\d+)(?:\s+of\s+\d+)?\]$/i.exec(trimmed);
   const wantLabel = occ ? trimmed.slice(0, occ.index).trim() : want;
-  const matches = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
+  const anyCase = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
+  const exact = anyCase.filter((s) => s.label === wantLabel);
+  const matches = exact.length && (!occ || Number(occ[1]) <= exact.length) ? exact : anyCase;
   if (occ) {
     const n = Number(occ[1]);
     if (n >= 1 && n <= matches.length) return withOccurrence(matches[n - 1], n, matches.length);
@@ -2264,6 +2465,7 @@ async function fetchCaribstatSeries(id, opts = {}) {
       // always, so a consumer can see which claim a date is.
       ttlSeconds: opts.ttlSeconds ?? 21600,
       timeoutMs: 8e3,
+      hostState: opts.hostState,
       validate: (d) => {
         const x = d;
         return Boolean(x && typeof x === "object" && Array.isArray(x.series) && x.country?.iso3 && x.source);
@@ -2328,6 +2530,7 @@ async function fetchBankReviews(opts = {}) {
       ttlSeconds: 21600,
       timeoutMs: 2e3,
       retry: false,
+      countIn: opts.countIn,
       validate: (d) => Array.isArray(d?.reviews)
     });
     return doc.reviews.flatMap(cleanReview);
@@ -2942,12 +3145,19 @@ function deriveLimitations(r, opts = {}) {
       detail: r.fallback_reason === "transient" ? "Served by a fallback source because a source ranked above it failed for this request. The same query can return a different source's value once that source recovers." : "Served by a fallback source because the primary had no data for this series, country or period. The fallback may use a different statistical definition."
     });
   }
+  if (r.stored_copy) {
+    out.push({
+      code: "stored_copy",
+      detail: `The source did not answer this request, so these values are the copy StatCite read on ${r.citation?.retrieved_at}. A later revision would not show here.`
+    });
+  }
   if (r.stale_primary) {
     const names = (r.stale_primary_unqueried ?? []).filter((s) => typeof s === "string" && s.length > 0);
     const many = names.length > 1;
+    const why = r.stored_copy ? "StatCite held a copy of the primary source" : "The primary source answered";
     out.push({
       code: "stale_primary",
-      detail: names.length ? `The primary source answered, so StatCite did not query the other registry source${many ? "s" : ""} for this indicator: ${names.join(" and ")}. Whether ${many ? "they publish" : "it publishes"} a more recent period is not known here. Comparing sources shows each one's published range.` : "The primary source answered, so StatCite did not query the other registry sources for this indicator. Whether they publish a more recent period is not known here. Comparing sources shows each one's published range."
+      detail: names.length ? `${why}, so StatCite did not query the other registry source${many ? "s" : ""} for this indicator: ${names.join(" and ")}. Whether ${many ? "they publish" : "it publishes"} a more recent period is not known here. Comparing sources shows each one's published range.` : `${why}, so StatCite did not query the other registry sources for this indicator. Whether they publish a more recent period is not known here. Comparing sources shows each one's published range.`
     });
   }
   if (opts.latestOnly && valued.length) {
@@ -2997,6 +3207,10 @@ function assertYearWindow(opts) {
       { start_year: start, end_year: end }
     );
   }
+}
+function findPeriod(obs, period, year) {
+  const at = (label) => obs.find((o) => o.period === label && o.value != null);
+  return at(period) ?? (period.length > 4 ? void 0 : at(String(year))) ?? (period.length >= 6 ? obs.find((o) => o.period.startsWith(`${period}-`) && o.value != null) : void 0);
 }
 function requireCountry(input) {
   const c = resolveCountry(input);
@@ -3048,6 +3262,9 @@ function finishSeries(result, opts) {
     obs = (outturns.length ? outturns : nonNull).slice(-1);
   } else if (opts.limit && opts.limit > 0 && obs.length > opts.limit) {
     obs = obs.slice(-opts.limit);
+  }
+  if (result.stored_copy && (obs.length === 0 || opts.needs?.(obs) === false)) {
+    throw copyFallsShort(result.series_id, result.citation.api_url ?? "");
   }
   if (obs.length === 0) {
     if (transform !== "none" && hadValuesBeforeTransform) {
@@ -3121,9 +3338,11 @@ function markWeoProjections(vintageTag, observations) {
     if (parseInt(o.period.slice(0, 4), 10) >= vintage) o.note = `${kind} estimate/projection`;
   }
 }
+var copyNotes = (source, at) => at ? [storedCopyNote(source, at)] : [];
+var copyFlag = (at) => at ? { stored_copy: true } : {};
 async function indicatorFromWb(ctx, def, country, opts) {
-  const wb = await fetchWbSeries(country.iso3, def.wb, { countryUnverified: country.unverified, hostState: hostStateOf(ctx) });
-  const citation = worldBankCitation(ctx, {
+  const wb = await fetchWbSeries(country.iso3, def.wb, { countryUnverified: country.unverified, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const citation = worldBankCitation(citeCtx(ctx, wb.copiedAt), {
     indicatorId: wb.indicatorId,
     indicatorName: wb.indicatorName,
     iso3: wb.countryIso3,
@@ -3138,15 +3357,16 @@ async function indicatorFromWb(ctx, def, country, opts) {
     frequency: "annual",
     observations: wb.observations,
     citation,
-    notes: def.notes ? [def.notes] : []
+    notes: [...def.notes ? [def.notes] : [], ...copyNotes("The World Bank", wb.copiedAt)],
+    ...copyFlag(wb.copiedAt)
   };
   return finishSeries(result, opts);
 }
 async function indicatorFromDbnomics(ctx, def, country, opts) {
   const [provider, dataset, template] = def.dbnomics;
   const code = template.replace("{ISO3}", provider === "IMF" && dataset.startsWith("WEO:") ? weoCountryCode(country.iso3, "dbnomics") : country.iso3);
-  const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx) });
-  const citation = dbnomicsCitation(ctx, {
+  const s = await fetchDbnomicsSeries(provider, dataset, code, { hostState: hostStateOf(ctx), copies: opts.optional ? void 0 : ctx.copies, skipSpent: opts.optional });
+  const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
     providerName: s.providerName,
     providerCode: s.providerCode,
     datasetCode: s.datasetCode,
@@ -3155,7 +3375,7 @@ async function indicatorFromDbnomics(ctx, def, country, opts) {
     seriesName: s.seriesName,
     apiUrl: s.apiUrl
   });
-  const notes = def.notes ? [def.notes] : [];
+  const notes = [...def.notes ? [def.notes] : [], ...copyNotes("DBnomics", s.copiedAt)];
   const projNote = weoProjectionNote(s.datasetCode, s.observations);
   if (projNote) notes.push(projNote);
   const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -3169,7 +3389,8 @@ async function indicatorFromDbnomics(ctx, def, country, opts) {
     frequency: s.frequency ?? "annual",
     observations: s.observations,
     citation,
-    notes
+    notes,
+    ...copyFlag(s.copiedAt)
   };
   return finishSeries(result, opts);
 }
@@ -3313,14 +3534,14 @@ async function indicatorFromSdmx(ctx, def, country, opts) {
     }
   }
   const key = cfg.key.replace("{ISO2}", areaCode ?? "");
-  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : void 0 });
+  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : void 0, hostState: hostStateOf(ctx), copies: ctx.copies });
   if (s.observations.length === 0) {
     throw new ToolError(
       `${cfg.provider} publishes no ${def.label} series for ${country.name}. This is a coverage fact at the source, not a lookup failure.`,
       { indicator: def.key, country: country.iso3, no_published_data: true }
     );
   }
-  const notes = [];
+  const notes = copyNotes(cfg.provider === "BIS" ? "The BIS" : "The ECB", s.copiedAt);
   if (s.stalenessNote) notes.push(s.stalenessNote);
   return finishSeries(
     {
@@ -3330,7 +3551,8 @@ async function indicatorFromSdmx(ctx, def, country, opts) {
       unit: def.unit,
       frequency: key.startsWith("D.") ? "daily" : key.startsWith("M.") ? "monthly" : void 0,
       observations: s.observations,
-      citation: sdmxCitation(ctx, {
+      ...copyFlag(s.copiedAt),
+      citation: sdmxCitation(citeCtx(ctx, s.copiedAt), {
         provider: cfg.provider,
         flow: cfg.flow,
         key,
@@ -3382,7 +3604,7 @@ function stalePrimaryNote(ctx, def, country, result, opts, attempts, tried) {
   if (!period) return void 0;
   const periodYear = Number(String(period).slice(0, 4));
   if (!Number.isFinite(periodYear)) return void 0;
-  const clockYear = new Date(nowIso(ctx)).getUTCFullYear();
+  const clockYear = result.stored_copy ? Number(result.citation.retrieved_at.slice(0, 4)) : new Date(nowIso(ctx)).getUTCFullYear();
   const gap = clockYear - periodYear;
   if (gap <= STALE_PRIMARY_YEARS) return void 0;
   const others = attempts.slice(1).map((a) => a.label);
@@ -3391,7 +3613,7 @@ function stalePrimaryNote(ctx, def, country, result, opts, attempts, tried) {
   return {
     gap,
     unqueried: others,
-    text: `${tried[0].label} is the primary source for '${def.key}' and its most recent published observation for ${country.name} is ${period}, ${gap} years behind ${clockYear}. This registry entry also lists ${others.join(" and ")}. StatCite has not queried ${plural ? "them" : "it"} for this request, so whether ${plural ? "they publish" : "it publishes"} more recent periods is not known here. Use ${pointer} to see every source's published range before treating this as a current value.`
+    text: `${tried[0].label} is the primary source for '${def.key}' and ${result.stored_copy ? "the most recent observation in StatCite's copy of it" : "its most recent published observation"} for ${country.name} is ${period}, ${gap} years behind ${clockYear}. This registry entry also lists ${others.join(" and ")}. StatCite has not queried ${plural ? "them" : "it"} for this request, so whether ${plural ? "they publish" : "it publishes"} more recent periods is not known here. Use ${pointer} to see every source's published range before treating this as a current value.`
   };
 }
 function limitationOpts(opts) {
@@ -3646,7 +3868,7 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
   const imfCode = codeTemplate.split(".")[1];
   if (!imfCode) throw new Error(`cannot derive an IMF indicator code from '${codeTemplate}'`);
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
-  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true, hostState: hostStateOf(ctx) });
+  const s = await fetchSdmxSeries("IMF", flow, key, { now: ctx.now ? ctx.now() : void 0, attributes: true, hostState: hostStateOf(ctx), skipSpent: opts.optional });
   if (s.observations.length === 0) {
     throw new Error(`IMF vintage ${flow} returned no observations for ${key}`);
   }
@@ -3745,8 +3967,8 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       throw new ToolError("World Bank series require a 'country' parameter (ISO3 code or name).", { series_id: id });
     }
     const country = requireCountry(opts.country);
-    const wb = await fetchWbSeries(country.iso3, code, { countryUnverified: country.unverified, checkIndicatorOnRefusal: !country.unverified });
-    const citation = worldBankCitation(ctx, {
+    const wb = await fetchWbSeries(country.iso3, code, { countryUnverified: country.unverified, checkIndicatorOnRefusal: !country.unverified, hostState: hostStateOf(ctx), copies: ctx.copies });
+    const citation = worldBankCitation(citeCtx(ctx, wb.copiedAt), {
       indicatorId: wb.indicatorId,
       indicatorName: wb.indicatorName,
       iso3: wb.countryIso3,
@@ -3763,7 +3985,8 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
         frequency: "annual",
         observations: wb.observations,
         citation,
-        notes: []
+        notes: copyNotes("The World Bank", wb.copiedAt),
+        ...copyFlag(wb.copiedAt)
       },
       opts
     );
@@ -3809,7 +4032,7 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
         { series_id: id }
       );
     }
-    const c = await fetchCaribstatSeries(id);
+    const c = await fetchCaribstatSeries(id, { hostState: hostStateOf(ctx) });
     const freq = c.doc.frequency ?? inferFrequency(c.doc.periods);
     const resolvedId = c.defaultRow ? `${c.canonicalBase}#${c.defaultRow.selector}` : c.rowSelected ? `${c.canonicalBase}#${c.label}` : c.canonicalBase;
     const caribNotes = [];
@@ -3819,7 +4042,7 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
         (c.defaultRow.repeated ? `No row was named, so this is '${c.defaultRow.selector}', the most recent of the ${c.defaultRow.repeated} rows the source gives that label. ` : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) + `The table has ${c.defaultRow.rows.length} rows: ` + shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") + `. Add '#Row Label' to the series id to choose one.`
       );
     }
-    const notice = reviewNotice(await fetchBankReviews(), {
+    const notice = reviewNotice(await fetchBankReviews({ countIn: hostStateOf(ctx) }), {
       provider: c.provider,
       iso3: c.doc.country.iso3,
       source: c.doc.source,
@@ -3877,8 +4100,8 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       );
     }
     const [, provider, dataset, ...rest] = parts;
-    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"));
-    const citation = dbnomicsCitation(ctx, {
+    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies });
+    const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
       providerName: s.providerName,
       providerCode: s.providerCode,
       datasetCode: s.datasetCode,
@@ -3887,7 +4110,7 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       seriesName: s.seriesName,
       apiUrl: s.apiUrl
     });
-    const notes = [];
+    const notes = copyNotes("DBnomics", s.copiedAt);
     const projNote = weoProjectionNote(s.datasetCode, s.observations);
     if (projNote) notes.push(projNote);
     const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -3900,7 +4123,8 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
         frequency: s.frequency,
         observations: s.observations,
         citation,
-        notes
+        notes,
+        ...copyFlag(s.copiedAt)
       },
       opts
     );
@@ -4092,7 +4316,7 @@ async function countrySnapshot(ctx, countryInput) {
   let wbFailed;
   let wbUnreachable = false;
   try {
-    byCode2 = await fetchWbMulti(country.iso3, codes, { mrv: 8, hostState: hostStateOf(ctx) });
+    byCode2 = await fetchWbMulti(country.iso3, codes, { mrv: 8, hostState: hostStateOf(ctx), copies: ctx.copies });
   } catch (e) {
     wbFailed = e instanceof Error ? e.message : String(e);
     wbUnreachable = isTransientUpstreamError(e);
@@ -4118,6 +4342,9 @@ async function countrySnapshot(ctx, countryInput) {
       );
     }
   }
+  const wbCopiedAt = [...byCode2.values()][0]?.copiedAt;
+  if (wbCopiedAt) notes.push(storedCopyNote("The World Bank", wbCopiedAt));
+  let storedCopy = Boolean(wbCopiedAt);
   const fromImf = [];
   let countryName = country.name;
   for (const def of defs) {
@@ -4143,7 +4370,7 @@ async function countrySnapshot(ctx, countryInput) {
       period: latest.period,
       value: latest.value,
       unit: def.unit,
-      citation: worldBankCitation(ctx, {
+      citation: worldBankCitation(citeCtx(ctx, s.copiedAt), {
         indicatorId: s.indicatorId,
         indicatorName: s.indicatorName,
         iso3: s.countryIso3,
@@ -4155,7 +4382,7 @@ async function countrySnapshot(ctx, countryInput) {
   if (fromImf.length) {
     const projected = fromImf.filter((x) => x.projection).map((x) => x.label);
     notes.push(
-      `The World Bank publishes no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` + (projected.length ? ` An IMF estimate or projection: ${projected.join(", ")}.` : "")
+      `${wbCopiedAt ? "StatCite's stored copy of the World Bank holds" : "The World Bank publishes"} no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` + (projected.length ? ` An IMF estimate or projection: ${projected.join(", ")}.` : "")
     );
     if (country.aggregate) notes.push(imfGroupNote(country));
   }
@@ -4175,6 +4402,11 @@ async function countrySnapshot(ctx, countryInput) {
       });
       const basis = imfYearBasisNote(s.series_id, s.country, latest.period);
       if (basis) notes.push(`Government debt: ${basis}`);
+      if (s.stored_copy) {
+        storedCopy = true;
+        const copyNote = s.limitations?.find((l) => l.code === "stored_copy");
+        if (copyNote) notes.push(`Government debt: ${copyNote.detail}`);
+      }
       if (s.fallback_used) {
         fallbackIndicators.push("govt_debt_gdp");
         notes.push(`Government debt: ${s.notes[s.notes.length - 1] ?? "served from a fallback source."}`);
@@ -4186,7 +4418,7 @@ async function countrySnapshot(ctx, countryInput) {
     missing.push("govt_debt_gdp");
   }
   if (CARIBSTAT_ENABLED && ECCU_ISO3.has(country.iso3)) {
-    const settled = await Promise.allSettled(ECCU_SUPPLEMENT.map((spec) => fetchCaribstatSeries(spec.id(country.iso3))));
+    const settled = await Promise.allSettled(ECCU_SUPPLEMENT.map((spec) => fetchCaribstatSeries(spec.id(country.iso3), { hostState: hostStateOf(ctx) })));
     for (const [i, spec] of ECCU_SUPPLEMENT.entries()) {
       try {
         const outcome = settled[i];
@@ -4271,7 +4503,8 @@ async function countrySnapshot(ctx, countryInput) {
     missing,
     notes,
     ...fallbackIndicators.length ? { fallback_used: true, fallback_indicators: fallbackIndicators } : {},
-    ...unavailable.length ? { sources_unavailable: unavailable } : {}
+    ...unavailable.length ? { sources_unavailable: unavailable } : {},
+    ...storedCopy ? { stored_copy: true } : {}
   };
 }
 
@@ -4282,7 +4515,7 @@ async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "US
     throw new ToolError("'from_year' and 'to_year' must be integer years, e.g. 1995 and 2025.");
   }
   const country = requireCountry(countryInput);
-  const wb = await fetchWbSeries(country.iso3, "FP.CPI.TOTL", { countryUnverified: country.unverified });
+  const wb = await fetchWbSeries(country.iso3, "FP.CPI.TOTL", { countryUnverified: country.unverified, copies: ctx.copies });
   const byYear = new Map(wb.observations.filter((o) => o.value != null).map((o) => [parseInt(o.period, 10), o.value]));
   const years = [...byYear.keys()].sort((a, b) => a - b);
   if (years.length === 0) {
@@ -4293,6 +4526,7 @@ async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "US
   const from = byYear.get(fromYear);
   const to = byYear.get(toYear);
   if (from == null || to == null) {
+    if (wb.copiedAt) throw copyFallsShort("worldbank/FP.CPI.TOTL", wb.apiUrl);
     throw new ToolError(
       `CPI index for ${country.name} covers ${min}\u2013${max}; requested ${fromYear}\u2192${toYear}. Missing: ${[from == null ? fromYear : null, to == null ? toYear : null].filter(Boolean).join(", ")}.`,
       { available_range: [min, max] }
@@ -4304,6 +4538,7 @@ async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "US
     "Annual-average CPI; sub-year precision is not represented.",
     "CPI measures consumer prices. For comparing incomes or output across years, a GDP deflator may be more appropriate."
   ];
+  if (wb.copiedAt) notes.push(storedCopyNote("The World Bank", wb.copiedAt));
   if (country.iso3 === "USA") {
     notes.push("This calculation uses World Bank annual-average CPI; US monthly-frequency CPI (FRED's CPIAUCSL) is not available. FRED is permanently disabled on this deployment per its terms of use.");
   }
@@ -4316,7 +4551,8 @@ async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "US
     country: { iso3: wb.countryIso3, name: wb.countryName },
     index_used: { series: "worldbank/FP.CPI.TOTL", from_value: from, to_value: to, base: "2010 = 100" },
     method: `adjusted = amount \xD7 CPI(${toYear}) / CPI(${fromYear}) = ${amount} \xD7 ${to} / ${from}`,
-    citation: worldBankCitation(ctx, {
+    ...wb.copiedAt ? { stored_copy: true } : {},
+    citation: worldBankCitation(citeCtx(ctx, wb.copiedAt), {
       indicatorId: wb.indicatorId,
       indicatorName: wb.indicatorName,
       iso3: wb.countryIso3,
@@ -5058,7 +5294,17 @@ function isPercentKind(indicatorKey) {
   const def = getIndicatorDef(indicatorKey);
   return def ? def.kind === "percent" : false;
 }
-async function verifyStat(ctx, p) {
+async function verifyStat(ctx, p, on = {}) {
+  const seen = { ...on };
+  const r = await verifyStatCore(ctx, p, seen);
+  if (!seen.stored) return r;
+  return {
+    ...r,
+    explanation: `${r.explanation} The source did not answer this request, so this rests on the copy StatCite read on ${r.citation.retrieved_at}.`,
+    stored_copy: true
+  };
+}
+async function verifyStatCore(ctx, p, seen) {
   if (!Number.isFinite(p.claimed_value)) throw new ToolError("'claimed_value' must be a number.");
   const period = normalizePeriod(p.period);
   if (!/^\d{4}(-Q[1-4]|[QM-]?\d{0,2})?$/i.test(period)) {
@@ -5078,10 +5324,12 @@ async function verifyStat(ctx, p) {
     );
   }
   let asOfResolved;
+  const needs = (o) => findPeriod(o, period, year) !== void 0 || period.length === 4 && o.some((x) => x.period.length > 4 && x.period.startsWith(period) && x.value != null);
   const resolveSeries = async () => p.as_of ? await (async () => {
     const asOfDate = parseAsOfDate(p.as_of);
     const { result: r, edition, sourceInfo } = await getIndicatorAsOf(ctx, p.indicator, p.country ?? "", asOfDate, {
-      strictSource: p.strict_source
+      strictSource: p.strict_source,
+      needs
     });
     asOfResolved = {
       requested: p.as_of,
@@ -5092,7 +5340,7 @@ async function verifyStat(ctx, p) {
       source_changed_for_as_of: sourceInfo.source_changed_for_as_of
     };
     return r;
-  })() : isRegistry ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source }) : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source });
+  })() : isRegistry ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs }) : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source, needs });
   let result;
   try {
     result = await resolveSeries();
@@ -5102,21 +5350,14 @@ async function verifyStat(ctx, p) {
     if (p.as_of || !(e instanceof ToolError) || details?.no_published_data !== true || related.length === 0) throw e;
     return await verifyAgainstRelated(ctx, p, e, related, details, period, year);
   }
+  seen.stored = result.stored_copy;
+  seen.answered?.();
   const obs = result.observations;
-  const byPeriod = new Map(obs.map((o) => [o.period, o]));
-  const lookup = (key) => {
-    const o = byPeriod.get(key);
-    return o?.value != null ? o : void 0;
-  };
-  let matched = lookup(period) ?? (period.length > 4 ? void 0 : lookup(String(year)));
-  if (!matched && period.length >= 6) {
-    const hit = obs.find((o) => o.period.startsWith(period) && o.value != null);
-    if (hit) matched = hit;
-  }
+  const matched = findPeriod(obs, period, year);
   const diagnostics = [];
   const notes = [...result.notes];
   notes.push(
-    asOfResolved ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.` : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim."
+    asOfResolved ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.` : result.stored_copy ? "Macro data is revised: the official value is the figure the source published when the stored copy was read, and it may differ from the current figure and from what was published at the time of the claim." : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim."
   );
   const percentKind = isRegistry ? isPercentKind(p.indicator) : /%|percent|pcent/i.test([result.unit, result.series_id, result.name].filter(Boolean).join(" "));
   const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^imf-sdmx\/WEO_/.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
@@ -5124,7 +5365,7 @@ async function verifyStat(ctx, p) {
   if (!matched) {
     const near = obs.filter((o) => Math.abs(parseInt(o.period.slice(0, 4), 10) - year) <= 2 && o.value != null).slice(-6);
     const range = obs.length ? `${obs[0].period}\u2013${obs[obs.length - 1].period}` : "none";
-    const freqHint = obs.some((o) => o.period.length > 4) && period.length === 4 ? " This series is higher-frequency, specify the period as YYYY-MM." : "";
+    const freqHint = obs.some((o) => o.period.length > 4) && period.length === 4 ? ` This series is higher-frequency, specify the period as ${obs.some((o) => /Q/i.test(o.period)) ? "YYYY-Qn" : "YYYY-MM"}.` : "";
     return {
       verdict: "cannot_verify",
       claimed_value: p.claimed_value,
@@ -5160,7 +5401,7 @@ async function verifyStat(ctx, p) {
     );
   }
   for (const offset of [-2, -1, 1, 2]) {
-    const v = byPeriod.get(String(year + offset))?.value;
+    const v = obs.find((o) => o.period === String(year + offset))?.value;
     if (v != null && judge(p.claimed_value, v, percentKind, p).verdict === "match" && Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official)) {
       diagnostics.push(`The claimed value matches the ${year + offset} figure (${fmt(v)}), the year may be misattributed.`);
     }
@@ -5198,9 +5439,11 @@ async function verifyStat(ctx, p) {
       const prevEdition = previousWeoEdition(served ?? expectedWeoEdition(nowDate));
       const nextLabel = nextExpectedWeoEditionLabel(nowDate, served);
       try {
+        if (result.stored_copy) throw new UpstreamError("Not looked up, because the official figure is a stored copy", "");
         const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
-          end: String(year + 1)
+          end: String(year + 1),
+          optional: true
         });
         const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
@@ -5217,11 +5460,12 @@ async function verifyStat(ctx, p) {
         if (matches) diagnostics.push(revisionCheck.note);
       } catch (e) {
         const transient = e instanceof ToolError ? e.code === "upstream_unavailable" : isTransientUpstreamError(e);
+        if (transient && !result.stored_copy && !result.fallback_used) seen.unchecked?.();
         revisionCheck = {
           status: "unavailable",
           previous_edition: `WEO ${prevEdition}`,
           next_edition_expected: nextLabel,
-          note: transient ? "The previous WEO edition could not be retrieved right now, so no revision judgment is offered." : "StatCite found no figure for this series in the previous WEO edition, so no revision judgment is offered."
+          note: result.stored_copy ? "The official figure here is a stored copy, so StatCite did not look up the previous WEO edition. No revision judgment is offered." : transient ? "The previous WEO edition could not be retrieved right now, so no revision judgment is offered." : "StatCite found no figure for this series in the previous WEO edition, so no revision judgment is offered."
         };
       }
     }
@@ -5299,6 +5543,8 @@ function normalizePeriod(input) {
   if (q) return `${q[1]}-Q${q[2]}`;
   const m = s.match(/^(\d{4})(0[1-9]|1[0-2])$/);
   if (m) return `${m[1]}-${m[2]}`;
+  const short = s.match(/^(\d{4})-([1-9])$/);
+  if (short) return `${short[1]}-0${short[2]}`;
   return s;
 }
 async function verifyAgainstRelated(ctx, p, absence, related, details, period, year) {

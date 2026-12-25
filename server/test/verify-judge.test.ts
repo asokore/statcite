@@ -171,6 +171,8 @@ test("normalizePeriod: quarterly and monthly spellings", () => {
   assert.equal(normalizePeriod("2024Q1"), "2024-Q1");
   assert.equal(normalizePeriod("2024-Q1"), "2024-Q1");
   assert.equal(normalizePeriod("2024 Q1"), "2024-Q1");
+  assert.equal(normalizePeriod("2024-1"), "2024-01");
+  assert.equal(normalizePeriod("2024-0"), "2024-0");
   assert.equal(normalizePeriod("2024q3"), "2024-Q3");
   assert.equal(normalizePeriod("202405"), "2024-05");
   assert.equal(normalizePeriod("2024"), "2024");

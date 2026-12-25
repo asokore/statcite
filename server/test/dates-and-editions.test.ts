@@ -182,12 +182,12 @@ test("only an outage is described as one", async () => {
   assert.match(down.revision_check!.note!, /right now/, "the IMF holds the edition and was unreachable, so a retry can help");
 });
 
-test("a dead IMF host costs one full ladder across a batch, then one request per claim", async () => {
+test("a dead IMF host costs a batch at most four attempt series, because the edition check is optional", async () => {
   stubWeo({ edition: "October 2026", imf: 503, dbnomics: 404 });
   const claims = MANY.map((country) => ({ ...claim, country }));
   await runVerifyClaims(at("2026-12-16T12:00:00Z"), claims);
   const imf = calls.filter((u) => u.includes("api.imf.org")).length;
-  assert.ok(imf >= 15 && imf <= 24, `${imf} IMF requests for 15 claims`);
+  assert.ok(imf >= 3 && imf <= 12, `${imf} IMF requests for 15 claims`);
   assert.ok(calls.length < 50, `${calls.length} subrequests, the Workers Free limit is 50`);
 });
 

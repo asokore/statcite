@@ -295,7 +295,7 @@ export function canonicalCaribstatBase(p: ParsedId): string {
  * last place it can still do damage.
  */
 function withOccurrence<T extends { label: string }>(row: T, n: number, total: number): T {
-  return total > 1 ? { ...row, label: `${row.label} [${n} of ${total}]` } : row;
+  return total > 1 || !row.label.trim() ? { ...row, label: `${row.label} [${n} of ${total}]` } : row;
 }
 
 /**
@@ -333,13 +333,14 @@ function rowSpan(row: { observations: Observation[] }): string {
 }
 
 /** Every row by the name that selects it. A repeated label carries its
- * position, since the bare label is refused, and its span where `spans` asks. */
+ * position, since the bare label is refused, as does a row the source left
+ * unlabelled ("[1]"), and its span where `spans` asks. */
 export function rowNames(doc: CaribstatDoc, spans = false): string[] {
   const total = new Map<string, number>();
   for (const s of doc.series) total.set(s.label, (total.get(s.label) ?? 0) + 1);
   const seen = new Map<string, number>();
   return doc.series.map((s) => {
-    if (total.get(s.label) === 1) return s.label;
+    if (total.get(s.label) === 1 && s.label.trim()) return s.label;
     const n = (seen.get(s.label) ?? 0) + 1;
     seen.set(s.label, n);
     return `${s.label}[${n}]${spans ? ` (${rowSpan(s)})` : ""}`;
@@ -397,7 +398,13 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
   const trimmed = want.trim().replace(/(\[\d+\]) \([^()]{1,40}\)$/, "$1");
   const occ = /\[(\d+)(?:\s+of\s+\d+)?\]$/i.exec(trimmed);
   const wantLabel = occ ? trimmed.slice(0, occ.index).trim() : want;
-  const matches = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
+  // One Barbados table prints "Net acquisition of financial assets" and "Net
+  // Acquisition of Financial Assets" in two sections. The exact spelling wins,
+  // and a position counts within it, as the row lists do. A position past its
+  // end is read across both spellings, which is how it was read before.
+  const anyCase = doc.series.filter((s) => s.label.toLowerCase() === wantLabel.toLowerCase());
+  const exact = anyCase.filter((s) => s.label === wantLabel);
+  const matches = exact.length && (!occ || Number(occ[1]) <= exact.length) ? exact : anyCase;
   if (occ) {
     const n = Number(occ[1]);
     if (n >= 1 && n <= matches.length) return withOccurrence(matches[n - 1], n, matches.length);
@@ -454,7 +461,7 @@ export function selectRow(doc: CaribstatDoc, want?: string): { label: string; un
 }
 
 /** Fetch one CaribStat series. */
-export async function fetchCaribstatSeries(id: string, opts: { origin?: string; ttlSeconds?: number } = {}): Promise<CaribstatSeries> {
+export async function fetchCaribstatSeries(id: string, opts: { origin?: string; ttlSeconds?: number; hostState?: Map<string, number> } = {}): Promise<CaribstatSeries> {
   const parsed = parseCaribstatId(id);
   const needsRow = !parsed.row && parsed.provider === "ECCB"
     ? CARIBSTAT_CATALOGUE.find((e) => e.provider === "ECCB" && e.table === parsed.table && e.rowRequired)
@@ -491,6 +498,7 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
     // always, so a consumer can see which claim a date is.
       ttlSeconds: opts.ttlSeconds ?? 21600,
       timeoutMs: 8000,
+      hostState: opts.hostState,
       validate: (d) => {
         const x = d as CaribstatDoc;
         return Boolean(x && typeof x === "object" && Array.isArray(x.series) && x.country?.iso3 && x.source);
@@ -593,7 +601,7 @@ export function _clearReviewsBackoff(): void {
  * only feeds a notice, so a failure leaves the notice out and never fails the
  * series. One attempt, then a pause, so a dead file costs one short wait.
  */
-export async function fetchBankReviews(opts: { origin?: string } = {}): Promise<BankReview[]> {
+export async function fetchBankReviews(opts: { origin?: string; countIn?: Map<string, number> } = {}): Promise<BankReview[]> {
   if (Date.now() < reviewsBackoffUntil) return [];
   try {
     const url = `${opts.origin ?? CARIBSTAT_ORIGIN}/data/reviews.json?v=${CARIBSTAT_CACHE_EPOCH}`;
@@ -601,6 +609,7 @@ export async function fetchBankReviews(opts: { origin?: string } = {}): Promise<
       ttlSeconds: 21600,
       timeoutMs: 2000,
       retry: false,
+      countIn: opts.countIn,
       validate: (d) => Array.isArray((d as { reviews?: unknown } | null)?.reviews),
     })) as { reviews: unknown[] };
     return doc.reviews.flatMap(cleanReview);

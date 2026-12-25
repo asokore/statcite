@@ -97,7 +97,7 @@ Then the real test: **Claude → Settings → Connectors → Add custom connecto
 
 ## 6. Distribution (the growth work)
 
-Follow **`distribution/submissions.md`** top-to-bottom (registry → GitHub polish → Claude directory → Smithery/Glama → community lists → Apify). Launch posts and timing: **`docs/LAUNCH.md`**; prewritten copy: **`distribution/social-copy.md`**.
+Follow **`distribution/submissions.md`** top-to-bottom (registry → GitHub polish → Claude directory → Glama → community lists → Apify). Launch posts and timing: **`docs/LAUNCH.md`**; prewritten copy: **`distribution/social-copy.md`**.
 
 ## 7. Apify actor (the paid channel) (~20 min)
 

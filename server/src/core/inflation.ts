@@ -2,6 +2,9 @@
 // Method: CPI ratio using the World Bank CPI index (FP.CPI.TOTL, 2010=100),
 // which is base-invariant. Annual-average precision, any country with CPI data.
 
+import { citeCtx } from "./types.ts";
+import { storedCopyNote } from "./copies.ts";
+import { copyFallsShort } from "./upstream.ts";
 import type { Citation, Ctx } from "./types.ts";
 import { ToolError } from "./types.ts";
 import { requireCountry } from "./series.ts";
@@ -19,6 +22,8 @@ export interface InflationResult {
   method: string;
   citation: Citation;
   notes: string[];
+  /** The CPI series is a stored copy, because the World Bank did not answer. */
+  stored_copy?: boolean;
 }
 
 export async function inflationAdjust(
@@ -33,7 +38,7 @@ export async function inflationAdjust(
     throw new ToolError("'from_year' and 'to_year' must be integer years, e.g. 1995 and 2025.");
   }
   const country = requireCountry(countryInput);
-  const wb = await fetchWbSeries(country.iso3, "FP.CPI.TOTL", { countryUnverified: country.unverified });
+  const wb = await fetchWbSeries(country.iso3, "FP.CPI.TOTL", { countryUnverified: country.unverified, copies: ctx.copies });
   const byYear = new Map(wb.observations.filter((o) => o.value != null).map((o) => [parseInt(o.period, 10), o.value as number]));
   const years = [...byYear.keys()].sort((a, b) => a - b);
   if (years.length === 0) {
@@ -44,6 +49,7 @@ export async function inflationAdjust(
   const from = byYear.get(fromYear);
   const to = byYear.get(toYear);
   if (from == null || to == null) {
+    if (wb.copiedAt) throw copyFallsShort("worldbank/FP.CPI.TOTL", wb.apiUrl);
     throw new ToolError(
       `CPI index for ${country.name} covers ${min}–${max}; requested ${fromYear}→${toYear}. ` +
         `Missing: ${[from == null ? fromYear : null, to == null ? toYear : null].filter(Boolean).join(", ")}.`,
@@ -56,6 +62,7 @@ export async function inflationAdjust(
     "Annual-average CPI; sub-year precision is not represented.",
     "CPI measures consumer prices. For comparing incomes or output across years, a GDP deflator may be more appropriate.",
   ];
+  if (wb.copiedAt) notes.push(storedCopyNote("The World Bank", wb.copiedAt));
   if (country.iso3 === "USA") {
     notes.push("This calculation uses World Bank annual-average CPI; US monthly-frequency CPI (FRED's CPIAUCSL) is not available. FRED is permanently disabled on this deployment per its terms of use.");
   }
@@ -68,7 +75,8 @@ export async function inflationAdjust(
     country: { iso3: wb.countryIso3, name: wb.countryName },
     index_used: { series: "worldbank/FP.CPI.TOTL", from_value: from, to_value: to, base: "2010 = 100" },
     method: `adjusted = amount × CPI(${toYear}) / CPI(${fromYear}) = ${amount} × ${to} / ${from}`,
-    citation: worldBankCitation(ctx, {
+    ...(wb.copiedAt ? { stored_copy: true } : {}),
+    citation: worldBankCitation(citeCtx(ctx, wb.copiedAt), {
       indicatorId: wb.indicatorId,
       indicatorName: wb.indicatorName,
       iso3: wb.countryIso3,

@@ -8,7 +8,7 @@ Stage 1 becomes worth doing.
 
 Do it on the first working day of each month.
 
-## The five commands
+## The four commands
 
 ```bash
 # 1. Traffic sample (run for a few minutes during a busy hour; Workers
@@ -25,9 +25,6 @@ gh repo view asokore/statcite --json stargazerCount,openIssues
 
 # 4. Apify events: Console → Actors → statcite → Insights
 #    (no CLI surface for earnings; revenue goes in the private table, below)
-
-# 5. Smithery installs (the only public install counter we have)
-#    https://smithery.ai/server/asokore-beckles/statcite
 ```
 
 ## The table to keep
@@ -72,15 +69,9 @@ consider paid keys:
       that editing sends the listing back to review, so do it once with the
       current one-line description from distribution/server.json. Seen
       2026-09-07 while verifying the homepage listings block.
-- [ ] **OWNER ACTION, Smithery.** smithery.ai/servers/asokore-beckles/statcite is
-      serving a scan from early August: the old "World Bank, IMF WEO, ECB"
-      description, 10 of the 12 tools, and a get_series blurb that still
-      advertises the FRED path. The live tools/list is correct (12 tools, FRED
-      described as permanently disabled), so this is their cache. Sign in to
-      the Smithery dashboard and trigger a re-scan of the repo. Found
-      2026-09-05. The Chrome extension was down so it could not be done then.
-      The listings inventory URL is also stale: their path moved from
-      /server/ to /servers/ (the old one 308-redirects).
+- [x] **Smithery, closed 2026-12-24.** The listing returns 404 and a search there
+      finds no statcite. Its page says hosted connections closed on 31 October
+      2026. Nothing for the owner to do. The homepage link is gone.
 - [ ] Measurement note, 2026-09-05: the documented traffic-sample command
       `npx wrangler@4.131.1 tail --format pretty --search STATCITE_USAGE` connected
       and captured ZERO lines in 150 seconds at ~2 requests a minute, twice.

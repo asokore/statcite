@@ -1,10 +1,10 @@
 // verify_stat — check a claimed economic figure against the official series.
 // The differentiating tool: verdict + diagnosis + canonical citation.
 
-import type { Citation, Ctx } from "./types.ts";
+import type { Citation, Ctx, Observation } from "./types.ts";
 import { ToolError, isBankFutureNote } from "./types.ts";
-import { getIndicator, getIndicatorAsOf, getIndicatorAtEdition, requireCountry, servedWeoEdition } from "./series.ts";
-import { isTransientUpstreamError } from "./upstream.ts";
+import { findPeriod, getIndicator, getIndicatorAsOf, getIndicatorAtEdition, requireCountry, servedWeoEdition } from "./series.ts";
+import { isTransientUpstreamError, UpstreamError } from "./upstream.ts";
 import { getSeries } from "./series.ts";
 import { getIndicatorDef } from "./indicators.ts";
 import { imfFiscalYearOf } from "./imf-year-basis.ts";
@@ -90,6 +90,9 @@ export interface VerifyResult {
    * fallback is that country's stable serving source and the verdict is judged
    * normally with disclosure. Absent otherwise. */
   fallback_used?: boolean;
+  /** Present and true when the source did not answer and the claim was judged
+   * against StatCite's last copy, read on citation.retrieved_at. */
+  stored_copy?: boolean;
   /** Present when `as_of` was requested: historical IMF-VINTAGE verification —
    * the verdict was checked against a dated IMF WEO edition, not today's live
    * data. `resolution` is honest about precision: the vintage is resolved with a
@@ -172,7 +175,29 @@ function isPercentKind(indicatorKey: string): boolean {
   return def ? def.kind === "percent" : false;
 }
 
-export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResult> {
+/** What a batch needs to know to share out the calls one request may make. */
+export interface VerifyEvents {
+  /** The official figure is in hand, so only an optional lookup can follow. */
+  answered?: () => void;
+  /** The previous edition was wanted and could not be read this time. */
+  unchecked?: () => void;
+}
+
+/** Every return path goes through here, so no verdict can rest on a stored copy
+ * without its own sentence saying so. A copy is the same source's own figure and
+ * at most seven days old, so it is judged. A substitute source is not. */
+export async function verifyStat(ctx: Ctx, p: VerifyParams, on: VerifyEvents = {}): Promise<VerifyResult> {
+  const seen: VerifyEvents & { stored?: boolean } = { ...on };
+  const r = await verifyStatCore(ctx, p, seen);
+  if (!seen.stored) return r;
+  return {
+    ...r,
+    explanation: `${r.explanation} The source did not answer this request, so this rests on the copy StatCite read on ${r.citation.retrieved_at}.`,
+    stored_copy: true,
+  };
+}
+
+async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { stored?: boolean }): Promise<VerifyResult> {
   if (!Number.isFinite(p.claimed_value)) throw new ToolError("'claimed_value' must be a number.");
   const period = normalizePeriod(p.period);
   if (!/^\d{4}(-Q[1-4]|[QM-]?\d{0,2})?$/i.test(period)) {
@@ -194,12 +219,18 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
     );
   }
   let asOfResolved: VerifyResult["as_of"];
+  // "No figure for that year" is a statement about the source, so a stored copy
+  // without the year is not an answer. One that holds months of the year asked is,
+  // because the reply to it is to name a month.
+  const needs = (o: Observation[]) =>
+    findPeriod(o, period, year) !== undefined || (period.length === 4 && o.some((x) => x.period.length > 4 && x.period.startsWith(period) && x.value != null));
   const resolveSeries = async () =>
     p.as_of
     ? await (async () => {
         const asOfDate = parseAsOfDate(p.as_of!);
         const { result: r, edition, sourceInfo } = await getIndicatorAsOf(ctx, p.indicator, p.country ?? "", asOfDate, {
           strictSource: p.strict_source,
+          needs,
         });
         asOfResolved = {
           requested: p.as_of!,
@@ -212,8 +243,8 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
         return r;
       })()
     : isRegistry
-      ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source })
-      : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source });
+      ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs })
+      : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source, needs });
 
   let result: Awaited<ReturnType<typeof resolveSeries>>;
   try {
@@ -238,18 +269,10 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
     return await verifyAgainstRelated(ctx, p, e, related, details, period, year);
   }
 
+  seen.stored = result.stored_copy;
+  seen.answered?.();
   const obs = result.observations;
-  const byPeriod = new Map(obs.map((o) => [o.period, o]));
-  const lookup = (key: string) => {
-    const o = byPeriod.get(key);
-    return o?.value != null ? o : undefined;
-  };
-  let matched = lookup(period) ?? (period.length > 4 ? undefined : lookup(String(year)));
-  if (!matched && period.length >= 6) {
-    // Higher-frequency series label periods as dates ("2024-05-01"); accept "2024-05" prefixes.
-    const hit = obs.find((o) => o.period.startsWith(period) && o.value != null);
-    if (hit) matched = hit;
-  }
+  const matched = findPeriod(obs, period, year);
 
   const diagnostics: string[] = [];
   const notes = [...result.notes];
@@ -260,7 +283,9 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
   notes.push(
     asOfResolved
       ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.`
-      : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim.",
+      : result.stored_copy
+        ? "Macro data is revised: the official value is the figure the source published when the stored copy was read, and it may differ from the current figure and from what was published at the time of the claim."
+        : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim.",
   );
 
   // For non-registry (explicit-id) series the unit field is often absent (the
@@ -288,7 +313,7 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
     const range = obs.length ? `${obs[0].period}–${obs[obs.length - 1].period}` : "none";
     const freqHint =
       obs.some((o) => o.period.length > 4) && period.length === 4
-        ? " This series is higher-frequency, specify the period as YYYY-MM."
+        ? ` This series is higher-frequency, specify the period as ${obs.some((o) => /Q/i.test(o.period)) ? "YYYY-Qn" : "YYYY-MM"}.`
         : "";
     return {
       verdict: "cannot_verify",
@@ -356,7 +381,7 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
   // told its year may be wrong. Measured on three real World Bank series before
   // this was tightened: 36% to 43% of exactly-correct claims drew this line.
   for (const offset of [-2, -1, 1, 2]) {
-    const v = byPeriod.get(String(year + offset))?.value;
+    const v = obs.find((o) => o.period === String(year + offset))?.value;
     if (
       v != null &&
       judge(p.claimed_value, v, percentKind, p).verdict === "match" &&
@@ -436,9 +461,13 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
       const prevEdition = previousWeoEdition(served ?? expectedWeoEdition(nowDate));
       const nextLabel = nextExpectedWeoEditionLabel(nowDate, served);
       try {
+        // Its own source is down, and the calls this would cost belong to the
+        // other claims in the batch.
+        if (result.stored_copy) throw new UpstreamError("Not looked up, because the official figure is a stored copy", "");
         const prev = await getIndicatorAtEdition(ctx, def, requireCountry(p.country), prevEdition, {
           start: String(year - 1),
           end: String(year + 1),
+          optional: true,
         });
         const prevObs = prev.observations.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
@@ -459,11 +488,16 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams): Promise<VerifyResul
         if (matches) diagnostics.push(revisionCheck.note!);
       } catch (e) {
         const transient = e instanceof ToolError ? e.code === "upstream_unavailable" : isTransientUpstreamError(e);
+        // Not where a substitute supplied the figure. Its primary may have to be asked
+        // again first, and a batch near its limit has no calls for that.
+        if (transient && !result.stored_copy && !result.fallback_used) seen.unchecked?.();
         revisionCheck = {
           status: "unavailable",
           previous_edition: `WEO ${prevEdition}`,
           next_edition_expected: nextLabel,
-          note: transient
+          note: result.stored_copy
+            ? "The official figure here is a stored copy, so StatCite did not look up the previous WEO edition. No revision judgment is offered."
+            : transient
             ? "The previous WEO edition could not be retrieved right now, so no revision judgment is offered."
             : "StatCite found no figure for this series in the previous WEO edition, so no revision judgment is offered.",
         };
@@ -572,6 +606,8 @@ export function normalizePeriod(input: string): string {
   if (q) return `${q[1]}-Q${q[2]}`;
   const m = s.match(/^(\d{4})(0[1-9]|1[0-2])$/);
   if (m) return `${m[1]}-${m[2]}`;
+  const short = s.match(/^(\d{4})-([1-9])$/);
+  if (short) return `${short[1]}-0${short[2]}`;
   return s;
 }
 

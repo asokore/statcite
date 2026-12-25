@@ -220,7 +220,7 @@ const capture = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/mcp-main-surface.json", import.meta.url)), "utf8"),
 ) as { tools_list_response: string; initialize_response: string; get_status: number; get_body: string };
 
-test("/mcp tools/list is byte-identical to the capture taken before the lab routes", async () => {
+test("/mcp tools/list is byte-identical to the reviewed capture", async () => {
   installStub();
   const r = await rpc("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.equal(r.text, capture.tools_list_response);

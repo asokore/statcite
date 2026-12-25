@@ -1,5 +1,7 @@
 // Shared types for the StatCite core.
 
+import type { CopyStore } from "./copies.ts";
+
 export interface Ctx {
   /** Which public surface is serving this request. Undefined means MCP, so any
    * caller that does not set it keeps the wording it has today. Read only by
@@ -35,6 +37,9 @@ export interface Ctx {
    * times, so one dead host used to cost dozens of subrequests against the
    * 50-subrequest ceiling and starve the claims that could have been answered. */
   _hostState?: Map<string, number>;
+  /** Where last good copies of source replies are kept, one per HTTP request.
+   * Absent in the stdio build and the Apify actor, which then behave as before. */
+  copies?: CopyStore;
 }
 
 /** The note on a value the ECCB shades as future data. The bank's page never
@@ -99,6 +104,9 @@ export interface SeriesResult {
    * fallback the stable de-facto source. verify_stat demotes transient-fallback
    * verdicts to cannot_verify but judges definitive-fallback ones normally. */
   fallback_reason?: "transient" | "definitive";
+  /** Present and true when the source did not answer and these values are the last
+   * copy StatCite read from it. citation.retrieved_at is the day it was read. */
+  stored_copy?: boolean;
   /** Set when the PRIMARY source served a "latest" value whose period is far
    * behind the clock. It is a statement about the serving source's own horizon
    * and nothing else. It does not claim that any other source publishes a more
@@ -129,6 +137,7 @@ export const LIMITATION_CODES = [
   "computed_values",
   "stale_latest",
   "outturn_unconfirmed",
+  "stored_copy",
 ] as const;
 export type LimitationCode = (typeof LIMITATION_CODES)[number];
 
@@ -222,6 +231,11 @@ export function toolErrorCode(e: ToolError): ErrorCode {
 
 export function nowIso(ctx: Ctx): string {
   return (ctx.now ? ctx.now() : new Date()).toISOString();
+}
+
+/** The Ctx a citation is built from: dated by the stored copy when one served. */
+export function citeCtx(ctx: Ctx, copiedAt: Date | undefined): Ctx {
+  return copiedAt ? { ...ctx, now: () => copiedAt } : ctx;
 }
 
 export function today(ctx: Ctx): string {

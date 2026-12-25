@@ -1,6 +1,7 @@
 // DBnomics API v22 adapter (free aggregator of IMF/OECD/Eurostat/… series).
 // Docs: https://docs.db.nomics.world/
 
+import { copyDateOf, type CopyStore } from "../core/copies.ts";
 import { fetchJson } from "../core/upstream.ts";
 import { ToolError } from "../core/types.ts";
 import type { Observation } from "../core/types.ts";
@@ -17,7 +18,13 @@ export interface DbnSeries {
   frequency?: string;
   observations: Observation[];
   apiUrl: string;
+  /** Set when DBnomics did not answer and this is a stored copy. */
+  copiedAt?: Date;
 }
+
+/** True when a reply carries a value. "NA" is how DBnomics prints a missing one. */
+const hasValue = (d: unknown) =>
+  (d as { series?: { docs?: Partial<DbnDoc>[] } } | null)?.series?.docs?.some((doc) => doc.value?.some((v) => v != null && v !== "" && Number.isFinite(Number(v)))) ?? false;
 
 interface DbnDoc {
   "@frequency"?: string;
@@ -43,10 +50,15 @@ export async function fetchDbnomicsSeries(
   providerCode: string,
   datasetCode: string,
   seriesCode: string,
-  opts: { hostState?: Map<string, number> } = {},
+  opts: { hostState?: Map<string, number>; copies?: CopyStore; skipSpent?: boolean } = {},
 ): Promise<DbnSeries> {
   const apiUrl = dbnomicsSeriesApiUrl(providerCode, datasetCode, seriesCode);
-  const data = (await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState })) as {
+  const data = (await fetchJson(apiUrl, {
+    ttlSeconds: 21600,
+    hostState: opts.hostState,
+    copies: opts.copies && { store: opts.copies, holds: hasValue },
+    skipSpent: opts.skipSpent,
+  })) as {
     provider?: { name?: string };
     dataset?: { code?: string; name?: string };
     series?: { docs?: DbnDoc[] };
@@ -86,6 +98,7 @@ export async function fetchDbnomicsSeries(
     frequency: doc["@frequency"],
     observations,
     apiUrl,
+    copiedAt: copyDateOf(data),
   };
 }
 

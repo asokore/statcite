@@ -36,7 +36,7 @@ Deployment runbook lives in ../HANDOFF.md. This file is the go-to-market sequenc
 
 ## Cadence after launch
 
-- Weekly (15 min): check Cloudflare analytics, Smithery uses, GitHub issues, and reply to everything
+- Weekly (15 min): check Cloudflare analytics and GitHub issues, and reply to everything
 - Monthly (2–4 h): dependency bumps, data-source spot checks (`npm run smoke`), one small improvement or content piece
 - Quarterly: rerun the benchmark and revisit monetization triggers (docs/MONETIZATION.md)
 

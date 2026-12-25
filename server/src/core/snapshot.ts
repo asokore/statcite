@@ -2,6 +2,8 @@
 // economies. Growth and the current account each add one IMF call, and only
 // where the World Bank publishes neither.
 
+import { citeCtx } from "./types.ts";
+import { storedCopyNote } from "./copies.ts";
 import type { Citation, Ctx, SeriesResult } from "./types.ts";
 import { ToolError } from "./types.ts";
 import { isTransientUpstreamError, hostStateOf } from "./upstream.ts";
@@ -102,6 +104,9 @@ export interface Snapshot {
    * The REST layer serves such snapshots no-store, so a shortfall caused by a
    * dead upstream cannot linger in shared caches after the source recovers. */
   sources_unavailable?: { source: string; reason: string }[];
+  /** Present and true when any item is a stored copy because its source did not
+   * answer. Each such item's citation carries the day the copy was read. */
+  stored_copy?: boolean;
 }
 
 /**
@@ -144,7 +149,7 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
     // call, then govt_debt_gdp's chain, which ends at the World Bank and could
     // not tell the host had already failed. 6 fetches and about 1.2s of extra
     // waiting, measured 2026-09-24. With it the later leg asks once.
-    byCode = await fetchWbMulti(country.iso3, codes, { mrv: 8, hostState: hostStateOf(ctx) });
+    byCode = await fetchWbMulti(country.iso3, codes, { mrv: 8, hostState: hostStateOf(ctx), copies: ctx.copies });
   } catch (e) {
     wbFailed = e instanceof Error ? e.message : String(e);
     wbUnreachable = isTransientUpstreamError(e);
@@ -177,6 +182,9 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
       );
     }
   }
+  const wbCopiedAt = [...byCode.values()][0]?.copiedAt;
+  if (wbCopiedAt) notes.push(storedCopyNote("The World Bank", wbCopiedAt));
+  let storedCopy = Boolean(wbCopiedAt);
   const fromImf: { key: string; label: string; projection: boolean }[] = [];
 
   let countryName = country.name;
@@ -206,7 +214,7 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
       period: latest.period,
       value: latest.value,
       unit: def.unit,
-      citation: worldBankCitation(ctx, {
+      citation: worldBankCitation(citeCtx(ctx, s.copiedAt), {
         indicatorId: s.indicatorId,
         indicatorName: s.indicatorName,
         iso3: s.countryIso3,
@@ -219,7 +227,7 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
   if (fromImf.length) {
     const projected = fromImf.filter((x) => x.projection).map((x) => x.label);
     notes.push(
-      `The World Bank publishes no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` +
+      `${wbCopiedAt ? "StatCite's stored copy of the World Bank holds" : "The World Bank publishes"} no figure here for ${fromImf.map((x) => x.label).join(" or ")}, so the IMF's is shown, as in get_indicator.` +
         (projected.length ? ` An IMF estimate or projection: ${projected.join(", ")}.` : ""),
     );
     if (country.aggregate) notes.push(imfGroupNote(country));
@@ -247,6 +255,11 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
       });
       const basis = imfYearBasisNote(s.series_id, s.country, latest.period);
       if (basis) notes.push(`Government debt: ${basis}`);
+      if (s.stored_copy) {
+        storedCopy = true;
+        const copyNote = s.limitations?.find((l) => l.code === "stored_copy");
+        if (copyNote) notes.push(`Government debt: ${copyNote.detail}`);
+      }
       if (s.fallback_used) {
         fallbackIndicators.push("govt_debt_gdp");
         notes.push(`Government debt: ${s.notes[s.notes.length - 1] ?? "served from a fallback source."}`);
@@ -270,7 +283,7 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
     // Anguilla and Montserrat the slowest snapshots in the service. Every
     // promise is created and handed to allSettled in the same synchronous
     // block, so none can reject unobserved.
-    const settled = await Promise.allSettled(ECCU_SUPPLEMENT.map((spec) => fetchCaribstatSeries(spec.id(country.iso3))));
+    const settled = await Promise.allSettled(ECCU_SUPPLEMENT.map((spec) => fetchCaribstatSeries(spec.id(country.iso3), { hostState: hostStateOf(ctx) })));
     for (const [i, spec] of ECCU_SUPPLEMENT.entries()) {
       try {
         const outcome = settled[i];
@@ -381,5 +394,6 @@ export async function countrySnapshot(ctx: Ctx, countryInput: string): Promise<S
     notes,
     ...(fallbackIndicators.length ? { fallback_used: true, fallback_indicators: fallbackIndicators } : {}),
     ...(unavailable.length ? { sources_unavailable: unavailable } : {}),
+    ...(storedCopy ? { stored_copy: true } : {}),
   };
 }

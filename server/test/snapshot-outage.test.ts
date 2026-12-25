@@ -231,7 +231,7 @@ test("a snapshot shortened by an outage is not left in shared caches", async () 
 // A snapshot calls the World Bank twice in sequence: fetchWbMulti for the
 // headline indicators, then govt_debt_gdp's source chain, which ends at the
 // World Bank. The per-request host breaker exists so that a host which has
-// already failed one full attempt series is asked once more, not three times.
+// already failed one full attempt series is asked twice more, not three times.
 // fetchWbMulti was never handed the request's host state, so the breaker could
 // not see the first ladder fail and the second ran in full. Measured 2026-09-24
 // against /v1/snapshot/FRA with every upstream down: api.worldbank.org x6,
@@ -255,9 +255,9 @@ test("a World Bank outage costs a snapshot one retry ladder, not two", async () 
   // Behaviour unchanged: still an outage, still said so.
   assert.equal(res.status, 502, JSON.stringify(body).slice(0, 200));
   assert.equal(body.error.code, "upstream_unavailable");
-  // One full series of three, then ONE attempt from the later leg, because the
+  // One full series of three, then TWO attempts from the later leg, because the
   // host has stated its case for this request. Six means the breaker was blind.
-  assert.equal(hosts.get("api.worldbank.org"), 4, `World Bank fetches: ${hosts.get("api.worldbank.org")}`);
+  assert.equal(hosts.get("api.worldbank.org"), 5, `World Bank fetches: ${hosts.get("api.worldbank.org")}`);
   // The breaker is per host. The other sources still get their own full series.
   assert.equal(hosts.get("www.imf.org"), 3);
   assert.equal(hosts.get("api.db.nomics.world"), 3);

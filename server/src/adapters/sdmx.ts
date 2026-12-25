@@ -38,6 +38,7 @@
 //     silently EMPTY series from a 200 carrying 51 real observations. Periods
 //     are read as `value ?? id` so both generations resolve.
 
+import { copyDateOf, type CopyStore } from "../core/copies.ts";
 import { fetchJson, NoSeriesForKeyError } from "../core/upstream.ts";
 import type { Observation } from "../core/types.ts";
 
@@ -83,6 +84,8 @@ export interface SdmxSeries {
    * (BASE_YEAR, LATEST_ACTUAL_ANNUAL_DATA), read verbatim as strings. A missing
    * attribute is absent from the map, never defaulted. */
   groupAttributes?: Record<string, string>;
+  /** Set when the provider did not answer and this is a stored copy. */
+  copiedAt?: Date;
 }
 
 /** The IMF attaches BASE_YEAR and LATEST_ACTUAL_ANNUAL_DATA at the
@@ -172,11 +175,17 @@ function monthsBetween(latestPeriod: string, now: Date): number {
   return (now.getUTCFullYear() - y) * 12 + (now.getUTCMonth() + 1 - mo);
 }
 
+/** True when a reply carries a value. A series with no observations is a 200 too. */
+const hasValue = (d: unknown) => {
+  const first = Object.values(pickRoot(d)?.dataSets?.[0]?.series ?? {})[0] as { observations?: Record<string, unknown[]> } | undefined;
+  return Object.values(first?.observations ?? {}).some((o) => Array.isArray(o) && o[0] != null && o[0] !== "");
+};
+
 export async function fetchSdmxSeries(
   provider: SdmxProvider,
   flow: string,
   key: string,
-  opts: { lastN?: number; now?: Date; ttlSeconds?: number; attributes?: boolean; hostState?: Map<string, number> } = {},
+  opts: { lastN?: number; now?: Date; ttlSeconds?: number; attributes?: boolean; hostState?: Map<string, number>; copies?: CopyStore; skipSpent?: boolean; countIn?: Map<string, number> } = {},
 ): Promise<SdmxSeries> {
   const lastN = opts.lastN ?? 60;
   const withAttributes = provider === "IMF" && opts.attributes === true;
@@ -185,11 +194,14 @@ export async function fetchSdmxSeries(
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8000,
     ...(opts.hostState ? { hostState: opts.hostState } : {}),
+    ...(opts.countIn ? { countIn: opts.countIn } : {}),
+    skipSpent: opts.skipSpent,
     // BIS content-negotiates SDMX-JSON ONLY via this vendor media type; with a
     // plain application/json Accept it returns XML with a 200. The URL also
     // carries ?format=sdmx-json, which works but is absent from the published
     // OpenAPI spec — the header is the contractual path, the param the belt.
     ...(provider === "BIS" ? { accept: "application/vnd.sdmx.data+json" } : {}),
+    copies: opts.copies && { store: opts.copies, holds: hasValue },
     // Shape validation doubles as the XML guard: an XML body never parses to
     // an object carrying these keys, and a 200-with-XML would otherwise be
     // cached and reparsed forever.
@@ -238,6 +250,7 @@ export async function fetchSdmxSeries(
     observations,
     name: structure?.name,
     apiUrl,
+    copiedAt: copyDateOf(body),
     // The attributes belong to the same series the observations were read from.
     ...(withAttributes ? { groupAttributes: readGroupAttributes(root, structure, Object.keys(seriesMap)[0] ?? "") } : {}),
   };
@@ -247,13 +260,15 @@ export async function fetchSdmxSeries(
   // asserting freshness against it would attach a warning to correct data.
   const latest = provider === "IMF" ? undefined : observations.filter((o) => o.value != null).at(-1);
   if (latest) {
-    const lag = monthsBetween(latest.period, opts.now ?? new Date());
+    // A copy is judged from the day it was read, as its citation is.
+    const lag = monthsBetween(latest.period, out.copiedAt ?? opts.now ?? new Date());
     const budget = stalenessBudgetMonths(key.split(".")[0] ?? "M");
     if (lag > budget) {
       out.stalenessNote =
-        `Upstream freshness warning: the newest published observation for this ${provider} series is ${latest.period}, ` +
-        `about ${lag} months old, beyond the ${budget}-month expectation for its frequency. The source is returning data ` +
-        `successfully but may have stopped updating this flow. Treat the latest value as possibly superseded and check the provider directly.`;
+        `Upstream freshness warning: the newest published observation for this ${provider} series ${out.copiedAt ? "in the stored copy " : ""}is ${latest.period}, ` +
+        `about ${lag} months old${out.copiedAt ? " when the copy was read" : ""}, beyond the ${budget}-month expectation for its frequency. ` +
+        (out.copiedAt ? "The source may have stopped updating this flow. " : "The source is returning data successfully but may have stopped updating this flow. ") +
+        "Treat the latest value as possibly superseded and check the provider directly.";
     }
   }
   return out;

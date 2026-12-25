@@ -46,13 +46,13 @@ The builder is part of the product: an economist curates the registry (WEO gener
 
 1. Weeks 1–2: deploy → registry + directories (distribution/submissions.md) → Show HN + r/mcp launch (copy ready in social-copy.md).
 2. Month 1–2: publish the **AI Economic-Stats Accuracy Benchmark**. Run the major assistants on 100 econ-stat questions, verify with StatCite, publish error rates by model/indicator/country. No such benchmark exists (verified). It is press-worthy, repeatable quarterly, markets the tool by construction, and fits the builder's authority. Post to HN/r/economics/LinkedIn, and pitch one data journalist.
-3. Ongoing: answer every "how do I get economic data into Claude/ChatGPT" thread with a genuinely helpful reply, keep a changelog cadence (dead-server rot is the norm, visible maintenance is differentiation), and watch Smithery uses + Cloudflare analytics weekly.
+3. Ongoing: answer every "how do I get economic data into Claude/ChatGPT" thread with a genuinely helpful reply, keep a changelog cadence (dead-server rot is the norm, visible maintenance is differentiation), and watch Cloudflare analytics weekly.
 4. Month 3+: Cowork/Claude Code plugin bundling connector + skill, ChatGPT apps directory once polished, and guest posts ("Why AI gets economic statistics wrong").
 
 ## KPIs
 
 - Requests/day (Cloudflare analytics) and unique connecting clients
-- Registry/ directory installs (Smithery uses count is the only public one, screenshot monthly)
+- Registry and directory listings that are live and current, checked monthly
 - verify_stat share of calls (the differentiator being used = thesis confirmed)
 - Apify: paid events/month, revenue
 - Inbound: GitHub stars/issues, hello@ emails

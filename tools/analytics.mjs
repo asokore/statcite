@@ -11,9 +11,11 @@
 // So: append a dated snapshot, never overwrite one. The file becomes the history
 // Cloudflare will not keep.
 //
-// ONE KNOWN FLOOR, from 19 September 2026. The twice-daily CI smoke now really
-// does send its requests to statcite.com instead of running in process, so it
-// contributes roughly 60 requests a day of its own. They are not distinguishable
+// ONE KNOWN FLOOR, from 19 September 2026. The scheduled CI smoke now really
+// does send its requests to statcite.com instead of running in process. GitHub
+// runs it once or twice a day (17 runs from 2 to 16 December 2026, then two on
+// most days), and each run makes 37 checks, so count a few dozen requests a run.
+// They are not distinguishable
 // from real usage: core/analytics.ts records nothing derived from the request by
 // design, and adding a marker field would cut against invariant 6b and
 // site/privacy.html. Subtract the floor rather than looking for a flag.

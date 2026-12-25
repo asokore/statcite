@@ -14,7 +14,7 @@ registry entry and stop.
 | 1 | Official MCP Registry | `io.github.asokore/statcite` | `cd distribution && ../.tools/mcp-publisher.exe login github` then `../.tools/mcp-publisher.exe publish` | No. Push per release | 2026-08-08 (v1.8.1); 2026-08-10 (v1.10.0 published, isLatest confirmed via API). NOTE: the registry JWT expires in well under an hour. Run `login github` immediately before `publish`, never earlier in the session |
 | 2 | GitHub repo | github.com/asokore/statcite | Push to main | n/a | continuous |
 | 3 | Claude Connectors Directory | claude.ai directory (community) | Admin portal → edit listing (editing an unpublished listing sends it back to review) | No | 2026-07-29 (published) |
-| 4 | Smithery | smithery.ai/servers/asokore-beckles/statcite (path moved; /server/ 308-redirects) | Re-scan from repo | Partly | 2026-07-25 |
+| 4 | Smithery | none | Nothing to do. The listing returns 404. Its page says hosted connections closed on 31 October 2026 and only a curated set of servers remains | n/a | 2026-12-24 (removed from the homepage) |
 | 5 | Glama | glama.ai/mcp/servers/asokore/statcite and the remote-connectors directory at glama.ai/mcp/connectors/io.github.asokore/statcite | Auto-scans repo; quality score updates itself. Connectors entry is fed from the official registry | Yes | 2026-09-07 (both show 1.12.0, grade A, the current description) |
 | 6 | Apify Store | apify.com actor `statcite` | `apify push` **then move the `latest` build tag** (see below) | No | 2026-08-05 (build 1.0.6+) |
 | 7 | mcpmarket | mcpmarket.com | Paid listing, edit in dashboard | No | 2026-07-26 |

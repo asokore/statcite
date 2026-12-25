@@ -169,7 +169,7 @@ test("every code a result can carry is in LIMITATION_CODES, the MCP output schem
   const unmarked = base({ series_id: "imf/NGDP_RPCH", observations: [{ period: "2016", value: 1 }] });
   const emitted = new Set([
     ...codes(all, "yoy"),
-    ...codes(base({ series_id: "worldbank/SL.UEM.TOTL.ZS" })),
+    ...codes(base({ series_id: "worldbank/SL.UEM.TOTL.ZS", stored_copy: true })),
     ...deriveLimitations(unmarked, { latestOnly: true }).map((l) => l.code),
   ]);
   assert.deepEqual([...emitted].sort(), [...LIMITATION_CODES].sort(), "a code the deriver emits is missing from the list, or a listed code can never fire");

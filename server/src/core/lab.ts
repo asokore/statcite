@@ -392,7 +392,7 @@ async function readWeoEditions(ctx: Ctx, def: LabIndicator, country: Country, no
     : Promise.resolve({ ok: true as const, items: [] as DbnMultiItem[], apiUrl: "" });
   const key = `${weoCountryCode(country.iso3, "imf_vintage")}.${imfCode}.A`;
   const imfCalls = imfEditions.map((e) =>
-    fetchSdmxSeries("IMF", IMF_VINTAGE_FLOWS[e], key, { now, attributes: true }).then(
+    fetchSdmxSeries("IMF", IMF_VINTAGE_FLOWS[e], key, { now, attributes: true, countIn: hostStateOf(ctx) }).then(
       (s) => ({ edition: e, ok: true as const, s }),
       (err: unknown) => ({ edition: e, ok: false as const, error: err }),
     ),

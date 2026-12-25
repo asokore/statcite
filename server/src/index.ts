@@ -4,6 +4,7 @@
 import { handleMcp, corsHeaders, SERVER_VERSION, LAB_SURFACE, ALL_SURFACE } from "./mcp.ts";
 import { handleRest } from "./rest.ts";
 import type { Ctx } from "./core/types.ts";
+import { cacheCopyStore, type CopyStore } from "./core/copies.ts";
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -20,8 +21,9 @@ export interface Env {
   STATCITE_USAGE?: { writeDataPoint(point: { indexes?: string[]; blobs?: string[]; doubles?: number[] }): void };
 }
 
-function makeCtx(env: Env): Ctx {
+function makeCtx(env: Env, copies?: CopyStore): Ctx {
   return {
+    copies,
     baseUrl: (env.BASE_URL ?? "https://statcite.com").replace(/\/$/, ""),
     fredApiKey: env.FRED_API_KEY || undefined,
     analytics: env.STATCITE_USAGE,
@@ -67,9 +69,9 @@ function arrivedOverHttp(request: Request, url: URL): boolean {
   return /"scheme"\s*:\s*"http"/.test(request.headers.get("cf-visitor") ?? "");
 }
 
-async function routeWorker(request: Request, env: Env, url: URL): Promise<Response> {
+async function routeWorker(request: Request, env: Env, url: URL, copies?: CopyStore): Promise<Response> {
   const path = url.pathname;
-  const ctx = makeCtx(env);
+  const ctx = makeCtx(env, copies);
   if (path === "/mcp" || path === "/mcp/") return handleMcp(request, ctx);
   // Lab tools on their own route, and every tool on one combined route. /mcp
   // above is unchanged and never serves a lab tool.
@@ -102,19 +104,25 @@ function canonicalRedirect(request: Request, url: URL): Response | null {
   );
 }
 
-export async function handleRequest(request: Request, env: Env): Promise<Response> {
+export async function handleRequest(request: Request, env: Env, copies?: CopyStore): Promise<Response> {
   const url = new URL(request.url);
   const redirect = canonicalRedirect(request, url);
   if (redirect) return withSecurityHeaders(redirect);
-  if (isWorkerRoute(url.pathname)) return withSecurityHeaders(await routeWorker(request, env, url));
+  if (isWorkerRoute(url.pathname)) {
+    try {
+      return withSecurityHeaders(await routeWorker(request, env, url, copies));
+    } finally {
+      copies?.flush();
+    }
+  }
   // Static site (landing page, docs, llms.txt, openapi.json, legal).
   return env.ASSETS.fetch(request);
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, exec: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     try {
-      return await handleRequest(request, env);
+      return await handleRequest(request, env, cacheCopyStore(caches.default, (p) => exec.waitUntil(p)));
     } catch (e) {
       console.error("unhandled", e);
       return new Response(JSON.stringify({ error: { code: "internal_error", message: "Internal error" } }), {
