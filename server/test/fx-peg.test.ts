@@ -44,10 +44,10 @@ const wbBrb = [wbHeader, [
   wbRow("BRB", "BB", "Barbados", "1975", 2.0214),
   wbRow("BRB", "BB", "Barbados", "1970", 2.0),
 ]];
-const wbJam = [wbHeader, [wbRow("JAM", "JM", "Jamaica", "2025", 158.2), wbRow("JAM", "JM", "Jamaica", "2020", 142.75)]];
-const wbSyr = [wbHeader, [wbRow("SYR", "SY", "Syrian Arab Republic", "2022", 2512.5)]];
-const wbCym = [wbHeader, [wbRow("CYM", "KY", "Cayman Islands", "2002", 0.83333)]];
-const wbBhs = [wbHeader, [wbRow("BHS", "BS", "Bahamas, The", "1973", 0.9871)]];
+const wbJam = [{ ...wbHeader, total: 2 }, [wbRow("JAM", "JM", "Jamaica", "2025", 158.2), wbRow("JAM", "JM", "Jamaica", "2020", 142.75)]];
+const wbMmr = [{ ...wbHeader, total: 1 }, [wbRow("MMR", "MM", "Myanmar", "2022", 2512.5)]];
+const wbCym = [{ ...wbHeader, total: 1 }, [wbRow("CYM", "KY", "Cayman Islands", "2002", 0.83333)]];
+const wbBhs = [{ ...wbHeader, total: 1 }, [wbRow("BHS", "BS", "Bahamas, The", "1973", 0.9871)]];
 
 let fetched: string[] = [];
 const routes: Array<{ test: (u: string) => boolean; body: () => unknown }> = [
@@ -55,7 +55,7 @@ const routes: Array<{ test: (u: string) => boolean; body: () => unknown }> = [
   { test: (u) => u.includes("api.frankfurter.dev/v1/latest") && u.includes("base=EUR"), body: () => ({ base: "EUR", date: "2026-11-13", rates: { USD: 1.1 } }) },
   { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/BRB/"), body: () => wbBrb },
   { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/JAM/"), body: () => wbJam },
-  { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/SYR/"), body: () => wbSyr },
+  { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/MMR/"), body: () => wbMmr },
   { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/CYM/"), body: () => wbCym },
   { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/BHS/"), body: () => wbBhs },
   // A Saturday: Frankfurter answers with the Friday before.
@@ -209,7 +209,7 @@ test("a pegged leg with a World Bank leg stays annual_average and keeps the WB n
 });
 
 test("a pegged leg is never chosen as the stalest leg", async () => {
-  const r = await fxConvert(ctx, 100, "BBD", "SYP");
+  const r = await fxConvert(ctx, 100, "BBD", "MMK");
   assert.equal(r.rate_date, "2022", JSON.stringify(r.notes));
   assert.ok(!r.notes.some((n) => /Leg periods differ/.test(n)), JSON.stringify(r.notes));
   assert.ok(!r.notes.some((n) => /BBD has no official rate/.test(n)), JSON.stringify(r.notes));

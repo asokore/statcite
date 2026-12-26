@@ -3,6 +3,7 @@
 
 import { copyDateOf, type CopyStore } from "../core/copies.ts";
 import { fetchJson } from "../core/upstream.ts";
+import { quoteInput } from "../core/text.ts";
 import { ToolError } from "../core/types.ts";
 import type { Observation } from "../core/types.ts";
 
@@ -43,8 +44,11 @@ export function dbnomicsSeriesApiUrl(providerCode: string, datasetCode: string, 
 }
 
 /**
- * Fetch a series. `seriesCode` may be a full code or a prefix (DBnomics matches
- * by mask); when several docs match, the exact code wins, then the shortest.
+ * Fetch a series. DBnomics matches `seriesCode` as a mask, so a partial code can
+ * match thousands. The exact code is served, and so is a partial one that matches
+ * a single series (USA.NGDP_RPCH). Anything else is refused: until 1.18.1 the
+ * shortest match was served, which graded a claim about South Africa's youth
+ * unemployment against one education level for women.
  */
 export async function fetchDbnomicsSeries(
   providerCode: string,
@@ -60,8 +64,8 @@ export async function fetchDbnomicsSeries(
     skipSpent: opts.skipSpent,
   })) as {
     provider?: { name?: string };
-    dataset?: { code?: string; name?: string };
-    series?: { docs?: DbnDoc[] };
+    dataset?: { code?: string; name?: string; dimensions_codes_order?: string[] };
+    series?: { docs?: DbnDoc[]; num_found?: number };
     message?: string;
   };
   const docs = data.series?.docs ?? [];
@@ -72,10 +76,11 @@ export async function fetchDbnomicsSeries(
     );
   }
   const exact = docs.find((d) => d.series_code === seriesCode);
-  const doc =
-    exact ??
-    [...docs].sort((a, b) => a.series_code.length - b.series_code.length).find((d) => d.series_code.startsWith(seriesCode)) ??
-    docs[0];
+  const found = Math.max(data.series?.num_found ?? 0, docs.length);
+  if (!exact && found > 1) {
+    throw incompleteCodeError(providerCode, datasetCode, seriesCode, found, docs, data.dataset?.dimensions_codes_order ?? []);
+  }
+  const doc = exact ?? docs[0];
 
   const observations: Observation[] = doc.period.map((p, i) => {
     const raw = doc.value[i];
@@ -100,6 +105,21 @@ export async function fetchDbnomicsSeries(
     apiUrl,
     copiedAt: copyDateOf(data),
   };
+}
+
+/** The refusal for a code that names several series. It says which parts are
+ * missing when the dataset lists its parts and its codes follow that list. */
+function incompleteCodeError(provider: string, dataset: string, code: string, found: number, docs: DbnDoc[], dims: string[]): ToolError {
+  const parts = code.split(".");
+  const missing = docs[0].series_code.split(".").length === dims.length ? dims.filter((_, i) => !parts[i]) : [];
+  const examples = docs.slice(0, 5).map((d) => d.series_code);
+  return new ToolError(
+    `'${quoteInput(code, 80)}' does not name one series in DBnomics dataset ${quoteInput(`${provider}/${dataset}`, 80)}. ${found} series match it. ` +
+      (missing.length ? `A full code there has ${dims.length} parts (${dims.join(", ")}), and this one leaves out: ${missing.join(", ")}. ` : "") +
+      `Give one code in full, for example: ${examples.join(", ")}.`,
+    { provider, dataset, series: code, num_found: found, matches: examples, ...(missing.length ? { missing_parts: missing } : {}) },
+    "invalid_parameter",
+  );
 }
 
 /** One requested series in a multi-series call, and what DBnomics returned

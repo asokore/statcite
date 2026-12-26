@@ -16,6 +16,7 @@ function stubAbsentEverywhere() {
     if (url.includes("api.worldbank.org")) return json([{ page: 1, pages: 0, per_page: 1000, total: 0 }, null]);
     if (isDataMapperMetadataUrl(url)) return json(STANDARD_DM_METADATA);
     if (isDataMapperValuesUrl(url, DM_CODES.govt_debt_gdp)) return json(dmValuesBody(DM_CODES.govt_debt_gdp, { USA: { "2024": 120 } }));
+    if (isDataMapperValuesUrl(url, DM_CODES.inflation_cpi)) return json(dmValuesBody(DM_CODES.inflation_cpi, { USA: { "2024": 3 } }));
     if (url.includes("datamapper")) return json(dmValuesBody("X", {}));
     if (url.includes("db.nomics.world")) return json({ _meta: { version: "22" }, message: "Series 'IMF/WEO:2025-04/AIA.GGXWDG_NGDP.pcent_gdp' not found" }, 404);
     return json({ error: "unexpected " + url }, 404);

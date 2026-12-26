@@ -5,6 +5,92 @@ Releases are tagged `v<version>` from this file's entries. History before
 1.5.0 is reconstructed from HANDOFF.md and the git log, and dates are deploy
 dates.
 
+## 1.19.0
+
+Deployed 26 December 2026.
+
+Fixes from an audit of the live service. Some answers change, because some were
+wrong. If you stored figures or verdicts from the cases below, ask again.
+
+**Economies and series**
+
+- `American` was read as American Samoa, `Dutch` as Sint Maarten, `British` as
+  the British Virgin Islands and `Omani` as Romania. They now mean the economy a
+  reader expects. An ambiguous name such as `Dominican` is refused with
+  suggestions, and everyday words such as `rate` and `port` are no longer read as
+  countries.
+- `verify_stat` could return a verdict on the wrong country when a DBnomics or
+  Caribbean central bank series id named one economy and `country` another. For
+  Caribbean and IMF World Economic Outlook ids that is now refused. Other
+  DBnomics answers say that the country was not applied.
+- A DBnomics id that matches several series is refused with the missing parts.
+  One of the matches used to be chosen for the caller. An id that does not exist
+  is reported as unknown and no longer as an outage.
+- A query typed all in capitals reads the country it names: `INFLATION IN JAMAICA`
+  used to answer for India.
+- Names printed by official sources, such as `U.K.` and `Egypt, Arab Rep.`, are
+  recognised. So is the Eastern Caribbean Currency Union (`ECCU`, `XCU`).
+
+**Currency conversion**
+
+- The old Sierra Leonean leone (`SLL`) was 1,000 times out. It is right now, and
+  the new leone (`SLE`) is covered.
+- `VES` and `TMT` are refused, because the World Bank figures are in older units
+  of those currencies. So are `SYP` without a date, `ZMW` up to 1971 and `LAK` up
+  to 1979.
+- The Bulgarian lev converts at the fixed legal rate of 1.95583 per euro from 1
+  January 2026. The lev and the rouble use the ECB's daily rates for the days the
+  ECB published them, and the average of those rates for a whole year. Some of
+  their annual rates move by up to 3 per cent.
+- A past year the ECB did not quote uses the World Bank annual average, so
+  `EUR` to `ISK` for 2012 now has an answer.
+- With no date, a pair that needs an annual average takes both sides from the
+  latest year they share. A note says so when that rate is more than two years
+  old.
+- Very small rates and inflation factors keep eight significant digits. They used
+  to lose most of them, or round to zero.
+
+**Verdicts**
+
+- When the World Bank has no figure for the claimed year and the IMF has one, the
+  claim is checked against the IMF and the answer says so. United States
+  inflation for 2025 can now be checked. `strict_source` turns this off.
+- When the official figure is zero, the caller's absolute tolerance is used.
+- A gap that falls exactly on a limit always gets the same verdict.
+- Barbados interest and inflation rates are judged in percentage points.
+- A claim is called a revision only when it matches the previous IMF edition.
+- A blank or non-numeric number is refused by name. It used to be read as 0 or 1.
+- `as_of` works for the current World Economic Outlook edition before an archive
+  holds it.
+- Policy rates and euro-area inflation can be checked for any month the BIS or
+  the ECB publishes. Only the last five years could be read before. When a list
+  is longer than one answer holds, a note names the first month shown and how to
+  get the rest.
+- When a source that may hold the figure does not answer, the reply carries
+  `source_unavailable` and is not cached.
+
+**Barbados tables**
+
+- Rows carry the names printed in the central bank's workbooks. The men-only
+  employment column can no longer be read as the total, imports are found as
+  `Imports (CIF)` and not `G3A`, and interest rates say whether they are the
+  minimum or the maximum.
+- Figures state their unit. Where the bank prints none, the answer says so.
+- Searches such as `Barbados unemployment` lead to the matching row, and a wrong
+  sheet name gets the list of right ones.
+- The rows of the Barbados domestic exports sheet (`g2b`) now start with
+  `Domestic exports:`. The old row names still work.
+
+**Search, sources and pages**
+
+- Indicator search matches whole words. When it does not hold a topic it says so,
+  and explains that `get_series` takes any World Bank code.
+- An empty or cut-short World Bank reply is asked for again, past Cloudflare's
+  cache, and is never read as "no data exists".
+- The OpenAPI file matches the answers the service gives. The privacy page says
+  that an indicator search with few local results is sent to DBnomics as typed.
+- The install line for stdio-only clients pins `mcp-remote` 0.19.0.
+
 ## 1.18.1
 
 Deployed 25 December 2026.

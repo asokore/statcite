@@ -10,6 +10,7 @@ import { ToolError } from "./types.ts";
 import { requireCountry } from "./series.ts";
 import { fetchWbSeries } from "../adapters/worldbank.ts";
 import { worldBankCitation } from "./citations.ts";
+import { roundFigure } from "./rate-decimal.ts";
 
 export interface InflationResult {
   original_amount: number;
@@ -70,8 +71,8 @@ export async function inflationAdjust(
     original_amount: amount,
     from_year: fromYear,
     to_year: toYear,
-    adjusted_amount: Number(adjusted.toFixed(6)),
-    factor: Number(factor.toFixed(6)),
+    adjusted_amount: roundFigure(adjusted, 6),
+    factor: roundFigure(factor, 6),
     country: { iso3: wb.countryIso3, name: wb.countryName },
     index_used: { series: "worldbank/FP.CPI.TOTL", from_value: from, to_value: to, base: "2010 = 100" },
     method: `adjusted = amount × CPI(${toYear}) / CPI(${fromYear}) = ${amount} × ${to} / ${from}`,

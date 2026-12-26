@@ -464,11 +464,11 @@ test("country_snapshot: a fallback-served debt item sets fallback_used + fallbac
 });
 
 test("REST /v1/snapshot: a debt fallback alone is never cached", async () => {
-  // Growth and the current account are both served, so no other leg fails and
+  // Growth, the current account and inflation are all served, so no other leg fails and
   // only the debt item's fallback says that a source was down.
   const { handleRequest } = await import("../src/index.ts");
   const row = (id: string, value: number) => ({ indicator: { id, value: id }, country: { id: "US", value: "United States" }, countryiso3code: "USA", date: "2025", value });
-  const both = JSON.stringify([{ page: 1, pages: 1, total: 2 }, [row("NY.GDP.MKTP.KD.ZG", 2.16), row("BN.CAB.XOKA.GD.ZS", -3.9)]]);
+  const both = JSON.stringify([{ page: 1, pages: 1, total: 2 }, [row("NY.GDP.MKTP.KD.ZG", 2.16), row("BN.CAB.XOKA.GD.ZS", -3.9), row("FP.CPI.TOTL.ZG", 2.7)]]);
   installRoutes(
     { test: (u) => u.includes("api.worldbank.org") && (u.includes(";") || u.includes("%3B")), res: () => jsonRes(both) },
     { test: (u) => isDataMapperMetadataUrl(u), res: () => jsonRes("down", 503) },
@@ -507,8 +507,9 @@ test("REST /v1/snapshot: no-store when any item was fallback-sourced, public cac
       test: (u) => isDataMapperValuesUrl(u, "GGXWDG_NGDP"),
       res: () => jsonRes(dmValuesBody("GGXWDG_NGDP", { USA: { "2024": 122.3, "2025": 123.9, "2026": 125.8, "2031": 142.1 } })),
     },
-    // The World Bank fixture has no current account row, so the IMF is asked.
+    // The World Bank fixture has no current account or inflation row, so the IMF is asked.
     { test: (u) => isDataMapperValuesUrl(u, "BCA_NGDPD"), res: () => jsonRes(dmValuesBody("BCA_NGDPD", {})) },
+    { test: (u) => isDataMapperValuesUrl(u, "PCPIPCH"), res: () => jsonRes(dmValuesBody("PCPIPCH", {})) },
   );
   const ok = await handleRequest(new Request("https://statcite.test/v1/snapshot/USA"), env as never);
   assert.equal(ok.status, 200);

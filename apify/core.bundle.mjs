@@ -270,6 +270,7 @@ var ROWS = [
   ["SLE", "SL", "Sierra Leone"],
   ["SGP", "SG", "Singapore"],
   ["SXM", "SX", "Sint Maarten (Dutch part)", "sint maarten"],
+  ["MAF", "MF", "St. Martin (French part)", "saint martin (french part)", "st martin french"],
   ["SVK", "SK", "Slovak Republic", "slovakia"],
   ["SVN", "SI", "Slovenia"],
   ["SLB", "SB", "Solomon Islands"],
@@ -327,7 +328,11 @@ var AGGREGATES = [
   ["ECS", "Z7", "Europe & Central Asia"],
   ["MEA", "ZQ", "Middle East & North Africa", "mena"],
   ["NAC", "XU", "North America"],
-  ["SAS", "8S", "South Asia"]
+  ["SAS", "8S", "South Asia"],
+  // The code StatCite's own ECCB series carry for the union. It has no ISO2
+  // code. Until it was listed here it passed through as an unknown code, so
+  // get_indicator called its absence an outage instead of naming the ECCB series.
+  ["XCU", "", "Eastern Caribbean Currency Union", "eccu", "caribbean currency union"]
 ];
 var COUNTRIES = [
   ...ROWS.map(([iso3, iso2, name]) => ({ iso3, iso2, name })),
@@ -341,16 +346,206 @@ for (const rows of [ROWS, AGGREGATES]) {
   for (const [iso3, iso2, name, ...aliases] of rows) {
     const c = aggregate ? { iso3, iso2, name, aggregate: true } : { iso3, iso2, name };
     byCode.set(iso3, c);
-    byCode.set(iso2, c);
+    if (iso2) byCode.set(iso2, c);
     byName.set(norm(name), c);
     const short = norm(name.split(",")[0].split("(")[0]);
     if (short && !byName.has(short)) byName.set(short, c);
     for (const a of aliases) byName.set(norm(a), c);
   }
 }
-var AMBIGUOUS_NAMES = ["virgin islands"];
-for (const a of AMBIGUOUS_NAMES) byName.delete(a);
-var NORM_NAMES = COUNTRIES.map((c) => ({ c, n: norm(c.name) }));
+var MORE_NAMES = [
+  ["GBR", "u.k.", "united kingdom of great britain and northern ireland"],
+  ["USA", "us's"],
+  ["COD", "democratic republic of congo", "democratic republic congo", "dem rep congo", "dem rep of congo", "dem rep of the congo", "congo democratic republic", "congo democratic republic of", "congo democratic republic of the", "congo the democratic republic of the", "d.r. congo", "congo drc", "congo dr", "republic of congo kinshasa"],
+  ["COG", "republic of congo", "rep of congo", "rep congo"],
+  ["PRK", "korea north", "n korea", "dpr korea", "korea dpr", "dprk", "democratic people's republic of korea", "democratic peoples republic of korea", "democratic people's republic korea", "dem people's rep of korea", "korea democratic people's republic of", "korea d.p.r."],
+  ["KOR", "korea south", "s korea", "korea republic of"],
+  ["SSD", "s sudan"],
+  ["ZAF", "s africa"],
+  ["MKD", "n macedonia"],
+  ["SAS", "s asia"],
+  ["NAC", "n america", "north american"],
+  ["LCN", "latin american", "latin america and the caribbean"],
+  ["EGY", "egypt arab rep"],
+  ["SOM", "somalia fed rep"],
+  ["PRI", "puerto rico us"],
+  ["NRU", "naoero"],
+  ["HKG", "hong kong china", "hong kong sar", "china hong kong sar"],
+  ["MAC", "macao china", "macau china", "macao sar", "macau sar", "china macao sar"],
+  ["IRN", "islamic republic of iran", "iran islamic republic of"],
+  ["TZA", "united republic of tanzania", "tanzania united republic of"],
+  ["LAO", "lao people's democratic republic", "lao people's dem rep", "laos"],
+  ["ASM", "am samoa"],
+  ["FSM", "federated states of micronesia", "fed states of micronesia", "micronesia federated states of"],
+  ["VGB", "british vi", "british v.i.", "uk virgin islands", "u.k. virgin islands", "virgin islands uk", "virgin islands british", "virgin is british"],
+  ["VIR", "us vi", "american virgin islands", "virgin islands us", "virgin islands usa", "virgin islands of the united states", "us virgin is", "u.s. virgin is", "us virgin island", "u.s. virgin island", "virgin is u.s."],
+  ["SXM", "st maarten", "saint maarten", "dutch st maarten", "dutch sint maarten", "dutch saint maarten", "st martin dutch part", "saint martin dutch part"],
+  ["MAF", "french st martin", "french saint martin"],
+  ["DOM", "dominican peso"],
+  ["WSM", "western samoa"],
+  ["GNQ", "eq guinea", "equator guinea"],
+  ["ARE", "u.a.e.", "ua emirates"],
+  ["RUS", "rus federation"],
+  ["CHN", "pr china", "p.r. china"],
+  ["MEX", "united mexican states"],
+  ["TWN", "taiwan china"]
+];
+var DEMONYMS = [
+  ["USA", "american", "americans"],
+  ["GBR", "british", "briton", "britons"],
+  ["NLD", "dutch"],
+  ["OMN", "omani"],
+  ["ARE", "emirati", "emiratis"],
+  ["KOR", "korean", "south korean"],
+  ["PRK", "north korean"]
+];
+for (const [iso3, ...names] of [...MORE_NAMES, ...DEMONYMS]) for (const a of names) byName.set(norm(a), byCode.get(iso3));
+var REFUSED = /* @__PURE__ */ new Map([
+  ["virgin islands", ["VIR", "VGB"]],
+  ["republic of china", ["TWN", "CHN"]],
+  ["china republic of", ["TWN", "CHN"]],
+  ["china republic", ["TWN", "CHN"]],
+  ["dominican", ["DOM", "DMA"]],
+  ["dominicans", ["DOM", "DMA"]],
+  ["dominica republic", ["DMA", "DOM"]],
+  ["st martin", ["MAF", "SXM"]],
+  ["saint martin", ["MAF", "SXM"]],
+  ["eastern caribbean", ["XCU"]],
+  ["oecs", ["XCU"]],
+  ["british guiana", ["GUY"]],
+  ["dutch guiana", ["SUR"]],
+  ["british honduras", ["BLZ"]],
+  ["british west indies", ["LCN"]],
+  ["british columbia", ["CAN"]],
+  ["district of columbia", ["USA"]],
+  ["dutch caribbean", ["ABW", "CUW", "SXM", "BES"]],
+  ["dutch antilles", ["CUW", "SXM", "BES"]],
+  ["netherlands antilles", ["CUW", "SXM", "BES"]],
+  ["niger state", ["NER", "NGA"]],
+  ["niger delta", ["NGA"]],
+  ["new mexico", ["USA"]],
+  ["new england", ["USA"]],
+  ["new jersey", ["USA"]],
+  ["jersey city", ["USA"]],
+  ["new britain", ["PNG"]],
+  ["northern ireland", ["GBR", "IRL"]],
+  ["n ireland", ["GBR", "IRL"]],
+  ["northern cyprus", ["CYP"]],
+  ["n cyprus", ["CYP"]],
+  ["n africa", ["MEA"]],
+  ["western australia", ["AUS"]],
+  ["south australia", ["AUS"]],
+  ["south georgia", []],
+  ["south china sea", []],
+  ["east china sea", []],
+  ["south america", ["LCN"]],
+  ["south american", ["LCN"]],
+  ["s america", ["LCN"]],
+  ["central america", ["LCN"]],
+  ["central american", ["LCN"]],
+  ["african american", ["USA"]],
+  ["caribbean american", ["USA"]],
+  ["native american", ["USA"]],
+  ["american indian", ["USA"]],
+  ["west indian", ["LCN"]],
+  ["west indies", ["LCN"]],
+  ["british india", ["IND"]],
+  ["british isles", ["GBR", "IRL"]],
+  ["british empire", []],
+  ["british somaliland", ["SOM"]],
+  ["british malaya", ["MYS"]],
+  ["british cameroons", ["CMR"]],
+  ["british antarctic territory", []],
+  ["british indian ocean territory", []],
+  ["dutch east indies", ["IDN"]],
+  ["korean peninsula", ["KOR", "PRK"]],
+  ["korean war", ["KOR", "PRK"]],
+  ["port of spain", ["TTO"]],
+  ["pacific", ["EAS"]],
+  ["caribbean", ["LCN"]],
+  ["arab states", []],
+  ["gulf states", []],
+  ["island states", []],
+  ["member states", []],
+  ["independent states", []],
+  ["indian ocean", []],
+  ["gulf of mexico", []],
+  ["gulf of guinea", []],
+  ["gulf of oman", []]
+]);
+var refusedKey = (n) => n.replace(/^the /, "").replace(/ s$/, "");
+var NOT_NAMES = /* @__PURE__ */ new Set([
+  // The start of a name.
+  ..."port cost king bank part area state stat people islamic federation union high lower upper member members micro western northern".split(" "),
+  ..."saint roman romani african green cook mart martin martini mayo anti bang berm bots came equator poly germ germane hung indo".split(" "),
+  ..."luxe malt malts malty mars marsh marshal micron mold zeal mace maced para tome sing sloven solo soma lank lest tong tongs emir".split(" "),
+  // One letter from a name.
+  ..."would while child chill chime chide chive chicle chard chads ching chink chino chins begin benign hungry woman tiger".split(" "),
+  ..."nicer niter nigher nigger franc francs prance trance fiance sedan samba samosa belie reunions taipan angora scuba inland".split(" "),
+  ..."fenland gambit grenadine indie libra manta medico sepal noway pajama slain stain swain sprain spavin spawn nevi".split(" "),
+  ..."conga wester isle isles".split(" "),
+  // Two words that are one letter from a name.
+  "be in",
+  "to go",
+  "i ran",
+  "no way",
+  "nor way",
+  "ice and",
+  "roman a",
+  "malt a",
+  "chin a",
+  "green and",
+  "oecs members",
+  "book islands",
+  "cool islands",
+  "look islands",
+  // Two words that sit inside a name: "a new" in Papua New Guinea, "and the"
+  // in St. Vincent and the Grenadines, "in a" in Latin America.
+  "a new",
+  "a car",
+  "the car",
+  "and the",
+  "and to",
+  "and is",
+  "and island",
+  "and bar",
+  "and her",
+  "in a",
+  "in america",
+  "per middle",
+  "man is",
+  "man island",
+  "land is",
+  "bank a",
+  "bank and",
+  "shall is",
+  "all is",
+  "all island",
+  "high in",
+  "low in",
+  "east a",
+  "east no",
+  "east nor",
+  "east north",
+  "united a",
+  "sao to",
+  "tome a",
+  "tome and",
+  "on is",
+  "on island",
+  "on islands",
+  "a pacific",
+  "and islands",
+  "man islands",
+  "land island",
+  "land islands",
+  "shall island",
+  "shall islands",
+  "all islands",
+  "isle of"
+]);
+var NORM_NAMES = COUNTRIES.map((c) => ({ c, n: norm(c.name), sp: ` ${norm(c.name)}` }));
+var LOOSE_NAMES = NORM_NAMES.filter(({ c }) => c.iso3 !== "XCU" && c.iso3 !== "MAF");
 var SAME_STATE_QUALIFIERS = /* @__PURE__ */ new Set([
   "the",
   "of",
@@ -386,14 +581,19 @@ function resolveCountry(input, opts = {}) {
   const codeAllowed = !opts.strict || raw === upper;
   if (codeAllowed && /^[A-Z0-9]{2,3}$/.test(upper) && byCode.has(upper)) return byCode.get(upper);
   const n = norm(raw);
+  if (REFUSED.has(refusedKey(n))) return null;
   if (byName.has(n)) return byName.get(n);
   for (const alt of [norm(raw.replace(/&/g, " and ")), n.replace(/ and /g, " ")]) {
     if (byName.has(alt)) return byName.get(alt);
   }
-  if (n.length >= 4) {
-    const hits = NORM_NAMES.filter(({ n: cn }) => {
-      if (cn.includes(n)) return true;
+  const loose = !NOT_NAMES.has(n) || n.includes(" ") && raw.includes(".") && !byName.has(n.slice(n.lastIndexOf(" ") + 1));
+  if (loose && n.length >= 4) {
+    const part = n.includes(" ") ? n : ` ${n}`;
+    const owned = /['\u2019]s$/i.test(raw);
+    const hits = LOOSE_NAMES.filter(({ n: cn, sp }) => {
+      if (!owned && sp.includes(part)) return true;
       if (!n.includes(cn)) return false;
+      if (` ${n}`.includes(` s ${cn}`)) return false;
       const known = new Set(cn.split(" "));
       const extra = n.split(" ").filter((t) => t && !known.has(t));
       return extra.every((t) => SAME_STATE_QUALIFIERS.has(t));
@@ -401,13 +601,75 @@ function resolveCountry(input, opts = {}) {
     const uniq = [...new Set(hits.map((h) => h.c.iso3))];
     if (uniq.length === 1) return hits[0].c;
   }
-  if (n.length >= 5) {
-    const hits = NORM_NAMES.filter(({ n: cn }) => Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn));
+  if (loose && n.length >= 5) {
+    const hits = LOOSE_NAMES.filter(({ n: cn }) => Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn));
     const uniq = [...new Set(hits.map((h) => h.c.iso3))];
     if (uniq.length === 1) return hits[0].c;
   }
+  if (n.endsWith(" s") && !n.endsWith(" s s")) return resolveCountry(n.slice(0, -2), { strict: true });
+  if (!opts.strict && /^the\s+\S/i.test(raw)) return resolveCountry(raw.replace(/^the\s+/i, ""), { strict: true });
   if (!opts.strict && /^[A-Z]{3}$/.test(upper)) {
     return { iso3: upper, iso2: upper.slice(0, 2), name: upper, unverified: true };
+  }
+  return null;
+}
+var LONG_NAMES = [...byName].filter(([n]) => n.split(" ").length > 4).map(([n, c]) => ({ words: n.split(" "), c }));
+function longNameAround(pieces, i, n) {
+  const words = [];
+  const from = [];
+  pieces.forEach((p, k) => {
+    for (const w of norm(p).split(" ")) if (w) {
+      words.push(w);
+      from.push(k);
+    }
+  });
+  for (const { words: name, c } of LONG_NAMES) {
+    for (let s = 0; s + name.length <= words.length && from[s] <= i; s++) {
+      if (from[s + name.length - 1] >= i + n - 1 && name.every((w, k) => words[s + k] === w)) return c;
+    }
+  }
+  return null;
+}
+var NAME_BREAKS = /[\u2014\u2013\/\\|()[\]{}<>"\u201c\u201d,:;=]+|\?+(?=[^\s?])/;
+var CODE_WORDS = /\b(?:AM|AND|ARE|AS|AT|BE|BY|CAN|DO|IN|IS|IT|ME|MY|NO|PER|SO|TO)\b/g;
+function oneName(text) {
+  const c = resolveCountry(text, { strict: true });
+  const n = norm(text);
+  return !!c && (byName.get(n) === c || norm(c.name).includes(n));
+}
+function countryInText(query) {
+  if (/[a-z]/.test(query)) return readText(query);
+  const plain = readText(query.replace(CODE_WORDS, (w) => w.toLowerCase()));
+  if (plain) return plain;
+  const words = query.split(/\s+/).filter((w) => w && !/^\W*(19|20)\d\d\W*$/.test(w));
+  return readText(words.map((w, i) => i === 0 || i === words.length - 1 ? w : w.replace(CODE_WORDS, (x) => x.toLowerCase())).join(" "));
+}
+function readText(query) {
+  const words = query.split(/\s+/).filter(Boolean).slice(0, 12);
+  const pieces = [];
+  for (const word of words) {
+    const shouted = word.includes("-") && word === word.toUpperCase();
+    for (const part of word.split(NAME_BREAKS)) {
+      const cut = part.includes("-") && !oneName(part) ? part.split("-") : [part];
+      for (const p of cut) if (p && !/^['\u2019]s$/i.test(p) && pieces.length < 16) pieces.push(shouted ? p.toLowerCase() : p);
+    }
+  }
+  const lists = pieces.join(" ") === words.join(" ") ? [words] : [words, pieces];
+  const dead = lists.map((list) => list.map(() => false));
+  for (let n = 4; n >= 1; n--) {
+    for (const [l, list] of lists.entries()) {
+      for (let i = 0; i + n <= list.length; i++) {
+        if (dead[l].slice(i, i + n).includes(true)) continue;
+        const cand = list.slice(i, i + n).join(" ");
+        if (cand.length < 2) continue;
+        if (n > 1 && REFUSED.has(norm(cand).replace(/ s$/, ""))) {
+          dead[l].fill(true, i, i + n);
+          continue;
+        }
+        const c = resolveCountry(cand, { strict: true });
+        if (c) return longNameAround(list, i, n) ?? c;
+      }
+    }
   }
   return null;
 }
@@ -427,8 +689,12 @@ function editDistanceLeq1(a, b) {
   return s.slice(i) === t.slice(i + 1);
 }
 function suggestCountries(input, limit = 5) {
-  const n = norm(input);
-  if (!n) return [];
+  const whole = norm(input);
+  if (!whole) return [];
+  const label = (c) => `${c.name} (${c.iso3})`;
+  const meant = REFUSED.get(refusedKey(whole));
+  if (meant?.length) return meant.slice(0, limit).map((iso3) => label(byCode.get(iso3)));
+  const n = whole.split(" ").filter((t) => !["the", "and", "of", "republic"].includes(t)).join(" ") || whole;
   const scored = NORM_NAMES.map(({ c, n: cn }) => {
     let score = 0;
     if (n.length >= 5 && Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn)) score = 4;
@@ -440,7 +706,7 @@ function suggestCountries(input, limit = 5) {
     }
     return { c, score };
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
-  return scored.map((x) => `${x.c.name} (${x.c.iso3})`);
+  return scored.map((x) => label(x.c));
 }
 
 // ../server/src/core/indicators.ts
@@ -453,7 +719,7 @@ var INDICATORS = [
     wb: "NY.GDP.MKTP.KD.ZG",
     datamapper: ["NGDP_RPCH", "WEO"],
     dbnomics: ["IMF", "WEO:latest", "{ISO3}.NGDP_RPCH.pcent_change"],
-    synonyms: ["real gdp growth", "economic growth", "growth rate", "gdp growth rate"]
+    synonyms: ["real gdp growth", "economic growth", "growth rate", "gdp growth rate", "recession"]
   },
   {
     key: "gdp_current_usd",
@@ -469,7 +735,7 @@ var INDICATORS = [
     unit: "current US$",
     kind: "level",
     wb: "NY.GDP.PCAP.CD",
-    synonyms: ["gdp per capita", "income per person", "gdp per head"]
+    synonyms: ["gdp per capita", "income per person", "gdp per head", "gdp per capita in us dollars"]
   },
   {
     key: "gdp_per_capita_ppp",
@@ -494,8 +760,9 @@ var INDICATORS = [
     unit: "% (annual average)",
     kind: "percent",
     wb: "FP.CPI.TOTL.ZG",
+    datamapper: ["PCPIPCH", "WEO"],
     fred: "CPIAUCSL",
-    synonyms: ["inflation", "inflation rate", "cpi inflation", "consumer price inflation", "price growth"],
+    synonyms: ["inflation", "inflation rate", "cpi inflation", "consumer price inflation", "price growth", "cost of living", "deflation", "disinflation", "inflationary"],
     notes: "Annual-average CPI inflation. Note: year-end (Dec/Dec) inflation, used by some governments, can differ noticeably."
   },
   {
@@ -523,7 +790,7 @@ var INDICATORS = [
     wb: "SL.UEM.TOTL.ZS",
     fred: "UNRATE",
     modeled: true,
-    synonyms: ["unemployment", "unemployment rate", "jobless rate", "joblessness"],
+    synonyms: ["unemployment", "unemployment rate", "jobless rate", "joblessness", "employment", "unemployed"],
     notes: "ILO modeled estimates; national definitions may differ from officially published national rates."
   },
   {
@@ -533,7 +800,7 @@ var INDICATORS = [
     kind: "percent",
     wb: "SL.TLF.CACT.ZS",
     modeled: true,
-    synonyms: ["labor force participation", "participation rate", "lfpr"]
+    synonyms: ["labor force participation", "labour force participation", "labour force", "participation rate", "workforce participation", "lfpr", "labor force", "labour force"]
   },
   {
     key: "population",
@@ -541,7 +808,7 @@ var INDICATORS = [
     unit: "people",
     kind: "level",
     wb: "SP.POP.TOTL",
-    synonyms: ["population", "number of people", "inhabitants", "how many people"]
+    synonyms: ["population", "number of people", "inhabitants", "how many people", "people living"]
   },
   {
     key: "population_growth",
@@ -569,7 +836,7 @@ var INDICATORS = [
     datamapper: ["GGXWDG_NGDP", "WEO"],
     dbnomics: ["IMF", "WEO:latest", "{ISO3}.GGXWDG_NGDP.pcent_gdp"],
     wb: "GC.DOD.TOTL.GD.ZS",
-    synonyms: ["government debt", "public debt", "debt to gdp", "national debt", "sovereign debt", "debt ratio"],
+    synonyms: ["government debt", "public debt", "debt to gdp", "national debt", "sovereign debt", "debt ratio", "indebtedness"],
     notes: "Primary source is the IMF WEO general government gross debt series; the World Bank WDI series covers central government only and is patchier."
   },
   {
@@ -579,7 +846,7 @@ var INDICATORS = [
     kind: "percent",
     datamapper: ["GGXCNL_NGDP", "WEO"],
     dbnomics: ["IMF", "WEO:latest", "{ISO3}.GGXCNL_NGDP.pcent_gdp"],
-    synonyms: ["fiscal balance", "budget balance", "fiscal deficit", "budget deficit", "government balance", "net lending"],
+    synonyms: ["fiscal balance", "budget balance", "fiscal deficit", "budget deficit", "budget surplus", "government balance", "net lending", "public deficit", "primary balance"],
     notes: "Negative values indicate a fiscal deficit."
   },
   {
@@ -606,7 +873,7 @@ var INDICATORS = [
     unit: "% of GDP",
     kind: "percent",
     wb: "GC.TAX.TOTL.GD.ZS",
-    synonyms: ["tax revenue", "tax to gdp", "tax burden"]
+    synonyms: ["tax revenue", "tax to gdp", "tax burden", "taxation"]
   },
   {
     key: "trade_gdp",
@@ -623,7 +890,7 @@ var INDICATORS = [
     unit: "% of GDP",
     kind: "percent",
     wb: "NE.EXP.GNFS.ZS",
-    synonyms: ["exports", "export share"]
+    synonyms: ["exports", "export share", "exported", "exporting", "exporters"]
   },
   {
     key: "imports_gdp",
@@ -631,7 +898,7 @@ var INDICATORS = [
     unit: "% of GDP",
     kind: "percent",
     wb: "NE.IMP.GNFS.ZS",
-    synonyms: ["imports", "import share"]
+    synonyms: ["imports", "import share", "imported", "importing", "importers"]
   },
   {
     key: "fdi_inflows_gdp",
@@ -669,7 +936,7 @@ var INDICATORS = [
       key: "M.U2.N.000000.4D0.ANR",
       sourceUrl: "https://data.ecb.europa.eu/data/datasets/HICP/HICP.M.U2.N.000000.4D0.ANR"
     },
-    synonyms: ["hicp", "euro area inflation", "eurozone inflation", "harmonised inflation"],
+    synonyms: ["hicp", "euro area inflation", "eurozone inflation", "harmonised inflation", "eur inflation", "harmonised index of consumer prices"],
     notes: `Monthly euro-area harmonised inflation from the ECB's current HICP dataflow. Euro-area aggregate only (request with country="euro area"); for national annual CPI use inflation_cpi.`
   },
   {
@@ -678,7 +945,7 @@ var INDICATORS = [
     unit: "% of total exports",
     kind: "percent",
     wb: "ST.INT.RCPT.XP.ZS",
-    synonyms: ["tourism receipts", "tourism exports", "tourism share of exports", "tourism dependence"],
+    synonyms: ["tourism receipts", "tourism exports", "tourism share of exports", "tourism dependence", "tourism revenue", "revenue from tourism", "tourism share"],
     notes: "A headline exposure measure for tourism-dependent economies (most small island developing states). Coverage is sparse and the World Bank series currently ends in 2020, with no value published for any economy after that, so latest_only returns each economy's own last reported year, which for some is over a decade old. Where that year is 2020, the value reflects the pandemic collapse in travel rather than a normal level."
   },
   // External debt (World Bank International Debt Statistics — same
@@ -710,7 +977,7 @@ var INDICATORS = [
     unit: "% of exports",
     kind: "percent",
     wb: "DT.TDS.DECT.EX.ZS",
-    synonyms: ["debt service ratio", "debt service to exports", "debt burden"],
+    synonyms: ["debt service ratio", "debt service to exports", "debt burden", "debt servicing"],
     notes: "World Bank International Debt Statistics; the classic debt-burden ratio for low- and middle-income economies."
   },
   {
@@ -813,7 +1080,7 @@ var INDICATORS = [
     // retired line matched it by accident. Correcting the label removed that
     // route, and an agent that knows the old line still needs to arrive here
     // and be told it was rebased.
-    synonyms: ["poverty rate", "extreme poverty", "poverty headcount", "international poverty line", "$2.15 a day"],
+    synonyms: ["poverty rate", "extreme poverty", "poor", "poverty headcount", "international poverty line", "$2.15 a day", "people living in poverty", "people living in extreme poverty", "people living below the poverty line"],
     notes: "Survey-based international poverty line, rebased by the World Bank to $3.00 a day in 2021 PPP. Rates on this line cannot be compared with rates published under the earlier $2.15 a day, 2017 PPP line. Sparse for many countries."
   },
   {
@@ -822,7 +1089,7 @@ var INDICATORS = [
     unit: "years",
     kind: "years",
     wb: "SP.DYN.LE00.IN",
-    synonyms: ["life expectancy", "longevity"]
+    synonyms: ["life expectancy", "longevity", "lifespan"]
   },
   {
     key: "urban_population_share",
@@ -830,7 +1097,7 @@ var INDICATORS = [
     unit: "% of population",
     kind: "percent",
     wb: "SP.URB.TOTL.IN.ZS",
-    synonyms: ["urbanization", "urban population", "urban share"]
+    synonyms: ["urbanization", "urbanisation", "urban population", "urban share"]
   },
   // ——— US higher-frequency series (FRED; require FRED_API_KEY) ———
   {
@@ -886,19 +1153,106 @@ var byKey = new Map(INDICATORS.map((d) => [d.key, d]));
 function getIndicatorDef(key) {
   return byKey.get(key.toLowerCase().trim());
 }
+var HAYS = INDICATORS.map((def) => {
+  const hay = [def.key.replace(/_/g, " "), def.label.toLowerCase(), ...def.synonyms].join(" | ");
+  return { def, hay: ` ${hay}`, words: hay.split(/[^a-z0-9%]+/).filter(Boolean) };
+});
+var FILLER = /* @__PURE__ */ new Set([
+  "the",
+  "and",
+  "of",
+  "to",
+  "in",
+  "for",
+  "per",
+  "on",
+  "at",
+  "by",
+  "from",
+  "is",
+  "are",
+  "was",
+  "were",
+  "what",
+  "which",
+  "how",
+  "much",
+  "many",
+  "show",
+  "me",
+  "get",
+  "find",
+  "vs",
+  "st",
+  "us",
+  "usa",
+  "uk",
+  "latest",
+  "recent",
+  "last",
+  "current",
+  "data",
+  "statistics",
+  "stats",
+  "figure",
+  "figures",
+  "number",
+  "country",
+  "countries",
+  "year",
+  "years"
+]);
+var GENERIC = /* @__PURE__ */ new Set([
+  "rate",
+  "rates",
+  "total",
+  "annual",
+  "capita",
+  "index",
+  "level",
+  "levels",
+  "ratio",
+  "percent",
+  "share",
+  "value",
+  "values",
+  // "Euro area" names an economy. Scored as a topic, it put the inflation series first for every question about it.
+  "euro",
+  "area",
+  "zone",
+  "eurozone"
+]);
+function topicWords(query) {
+  const tokens = query.toLowerCase().replace(/[^a-z0-9% ]+/g, " ").split(/\s+/);
+  return tokens.filter((t) => t.length > 1 && !FILLER.has(t) && !/^(19|20)\d\d$/.test(t));
+}
+function hasWord(words, token) {
+  let t = token;
+  if (/(x|z|s|ch|sh)es$/.test(token)) t = token.slice(0, -2);
+  else if (/[a-z]{3}ies$/.test(token)) t = `${token.slice(0, -3)}y`;
+  else if (token.length > 4 && token.endsWith("s")) t = token.slice(0, -1);
+  return words.some((w) => w === t || w === token || t.length >= 4 && w.startsWith(t));
+}
 function searchIndicatorDefs(query, limit = 8) {
   const q = query.toLowerCase().replace(/[^a-z0-9% ]+/g, " ").trim();
   if (!q) return [];
-  const qTokens = q.split(/\s+/).filter((t) => t.length > 1);
+  const topics = topicWords(q);
+  const onlyGeneric = topics.every((t) => GENERIC.has(t));
+  const importsOnly = topics.some((t) => t.startsWith("import")) && !topics.some((t) => t.startsWith("export"));
   const results = [];
-  for (const def of INDICATORS) {
-    let score = 0;
-    const hay = [def.key.replace(/_/g, " "), def.label.toLowerCase(), ...def.synonyms].join(" | ");
+  for (const { def, hay, words } of HAYS) {
+    if (importsOnly && def.key === "exports_gdp") continue;
+    let score = 0, named = 0;
     if (def.key === q.replace(/\s+/g, "_")) score += 100;
     for (const syn of def.synonyms) if (syn === q) score += 60;
-    if (hay.includes(q)) score += 25;
-    for (const t of qTokens) if (hay.includes(t)) score += 8;
-    if (score > 0) results.push({ def, score });
+    if (hay.includes(` ${q}`)) score += 25;
+    const hit = topics.filter((t) => hasWord(words, t));
+    if (score > 0 || onlyGeneric || hit.some((t) => !GENERIC.has(t))) score += 8 * hit.length;
+    if (score === 0) continue;
+    for (const name of [def.key.replace(/_/g, " "), ...def.synonyms]) {
+      if (` ${q} `.includes(` ${name} `)) named = Math.max(named, name.split(" ").length);
+    }
+    results.push({ def, score: score + named });
   }
   return results.sort((a, b) => b.score - a.score).slice(0, limit);
 }
@@ -1043,7 +1397,7 @@ var UpstreamError = class extends Error {
 function copyFallsShort(name, url) {
   return new UpstreamError(`The source did not answer this request, and StatCite's stored copy does not hold what was asked (${name})`, url);
 }
-function doFetch(url, signal, ttlSeconds, accept) {
+function doFetch(url, signal, ttlSeconds, accept, fresh = false) {
   return fetch(url, {
     // `accept` is overridable because some official APIs content-negotiate
     // JSON only via a vendor media type: BIS returns SDMX **XML** for a plain
@@ -1053,7 +1407,7 @@ function doFetch(url, signal, ttlSeconds, accept) {
     redirect: "follow",
     signal,
     // Cloudflare edge cache for upstream GETs (effective on custom domains; ignored elsewhere).
-    cf: { cacheTtl: ttlSeconds, cacheEverything: true }
+    ...fresh ? { cache: "no-store" } : { cf: { cacheTtl: ttlSeconds, cacheEverything: true } }
   });
 }
 async function readCapped(res, maxBytes, url) {
@@ -1198,8 +1552,8 @@ async function fetchJson(url, opts = {}) {
   }
 }
 var isBusy = (r) => r.status === 429 || r.status >= 500;
-async function requestOnce(url, signal, ttlSeconds, accept, maxBytes) {
-  const res = await doFetch(url, signal, ttlSeconds, accept);
+async function requestOnce(url, signal, ttlSeconds, accept, maxBytes, fresh) {
+  const res = await doFetch(url, signal, ttlSeconds, accept, fresh);
   const reply = { status: res.status, ok: res.ok, text: "", sentAt: sentAt(res) };
   if (isBusy(reply)) await res.body?.cancel();
   else if (res.ok) reply.text = await readCapped(res, maxBytes, url);
@@ -1342,9 +1696,10 @@ async function attemptFetchJson(url, {
     if (attempt > 0 && spentAtStart && Date.now() - now >= timeoutMs) break;
     const isLastAttempt = attempt === maxAttempts - 1;
     const controller = new AbortController();
+    const unusable = lastErr instanceof ShapeError || lastErr instanceof SyntaxError;
     const send = () => {
       countCalls(1);
-      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes);
+      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes, unusable);
     };
     let timer;
     let counted = false;
@@ -1496,6 +1851,16 @@ function notPublishedError(apiUrl, countryCode, indicatorId) {
 }
 var PATIENCE_MS = 25e3;
 var hasRows = (d) => Array.isArray(d) && Array.isArray(d[1]) && d[1].some((r) => r?.value != null);
+function isWholeAnswer(d) {
+  if (!Array.isArray(d)) return false;
+  const head = d[0];
+  if (!head || typeof head !== "object") return false;
+  if (Array.isArray(head.message)) return !head.message.some((m) => /unavailable/i.test(`${m?.key ?? ""} ${m?.value ?? ""}`));
+  const rows = Array.isArray(d[1]) ? d[1].length : 0;
+  if (head.total == null) return rows > 0;
+  const total = Number(head.total);
+  return rows >= (head.per_page == null ? total : Math.min(total, Number(head.per_page)));
+}
 var copyUse = (store) => store ? { store, holds: hasRows } : void 0;
 function parseEnvelope(data, apiUrl, ctx = {}) {
   if (!Array.isArray(data)) throw new ToolError("World Bank API returned an unexpected payload", { api_url: apiUrl });
@@ -1533,7 +1898,7 @@ async function fetchWbSeries(countryCode, indicatorId, opts = {}) {
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
   let parsed;
   const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
-  const data = known ? void 0 : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
+  const data = known ? void 0 : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies), validate: isWholeAnswer });
   try {
     if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
@@ -1576,7 +1941,7 @@ async function fetchWbMulti(countryCode, indicatorIds, opts = {}) {
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${joined}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
+  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies), validate: isWholeAnswer });
   const { meta, rows } = parseEnvelope(data, apiUrl, { countryCode, indicatorId: indicatorIds.join(";") });
   const out = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -1623,7 +1988,11 @@ async function fetchDbnomicsSeries(providerCode, datasetCode, seriesCode, opts =
     );
   }
   const exact = docs.find((d) => d.series_code === seriesCode);
-  const doc = exact ?? [...docs].sort((a, b) => a.series_code.length - b.series_code.length).find((d) => d.series_code.startsWith(seriesCode)) ?? docs[0];
+  const found = Math.max(data.series?.num_found ?? 0, docs.length);
+  if (!exact && found > 1) {
+    throw incompleteCodeError(providerCode, datasetCode, seriesCode, found, docs, data.dataset?.dimensions_codes_order ?? []);
+  }
+  const doc = exact ?? docs[0];
   const observations = doc.period.map((p, i) => {
     const raw = doc.value[i];
     const v = typeof raw === "number" ? raw : raw == null || raw === "NA" || typeof raw === "string" && raw.trim() === "" ? null : Number(raw);
@@ -1641,6 +2010,16 @@ async function fetchDbnomicsSeries(providerCode, datasetCode, seriesCode, opts =
     apiUrl,
     copiedAt: copyDateOf(data)
   };
+}
+function incompleteCodeError(provider, dataset, code, found, docs, dims) {
+  const parts = code.split(".");
+  const missing = docs[0].series_code.split(".").length === dims.length ? dims.filter((_, i) => !parts[i]) : [];
+  const examples = docs.slice(0, 5).map((d) => d.series_code);
+  return new ToolError(
+    `'${quoteInput(code, 80)}' does not name one series in DBnomics dataset ${quoteInput(`${provider}/${dataset}`, 80)}. ${found} series match it. ` + (missing.length ? `A full code there has ${dims.length} parts (${dims.join(", ")}), and this one leaves out: ${missing.join(", ")}. ` : "") + `Give one code in full, for example: ${examples.join(", ")}.`,
+    { provider, dataset, series: code, num_found: found, matches: examples, ...missing.length ? { missing_parts: missing } : {} },
+    "invalid_parameter"
+  );
 }
 async function searchDbnomicsDatasets(query, limit = 5) {
   const apiUrl = `${BASE2}/search?q=${encodeURIComponent(query)}&limit=${limit}`;
@@ -2175,12 +2554,12 @@ function readGroupAttributes(root, structure, seriesKey) {
 }
 function buildUrl(provider, flow, key, lastN, attributes = false) {
   if (provider === "BIS") {
-    return `https://stats.bis.org/api/v2/data/dataflow/BIS/${flow}/1.0/${key}?lastNObservations=${lastN}&format=sdmx-json`;
+    return `https://stats.bis.org/api/v2/data/dataflow/BIS/${flow}/1.0/${key}?${lastN ? `lastNObservations=${lastN}&` : ""}format=sdmx-json`;
   }
   if (provider === "IMF") {
     return `https://api.imf.org/external/sdmx/3.0/data/dataflow/${flow}/${key}?format=sdmx-json${attributes ? "&attributes=all" : ""}`;
   }
-  return `https://data-api.ecb.europa.eu/service/data/${flow}/${key}?format=jsondata&lastNObservations=${lastN}`;
+  return `https://data-api.ecb.europa.eu/service/data/${flow}/${key}?format=jsondata${lastN ? `&lastNObservations=${lastN}` : ""}`;
 }
 function stalenessBudgetMonths(freq) {
   return freq === "D" ? 2 : freq === "M" ? 4 : 18;
@@ -2196,10 +2575,10 @@ var hasValue2 = (d) => {
   const first = Object.values(pickRoot(d)?.dataSets?.[0]?.series ?? {})[0];
   return Object.values(first?.observations ?? {}).some((o) => Array.isArray(o) && o[0] != null && o[0] !== "");
 };
+var SDMX_RECENT = 60;
 async function fetchSdmxSeries(provider, flow, key, opts = {}) {
-  const lastN = opts.lastN ?? 60;
   const withAttributes = provider === "IMF" && opts.attributes === true;
-  const apiUrl = buildUrl(provider, flow, key, lastN, withAttributes);
+  const apiUrl = buildUrl(provider, flow, key, opts.full ? void 0 : SDMX_RECENT, withAttributes);
   const body = await fetchJson(apiUrl, {
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8e3,
@@ -2281,7 +2660,7 @@ function decodeRow(raw) {
 var ID_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 var MAX_ROW_SELECTOR = 200;
 function malformedId(id, why, example) {
-  return new ToolError(`Malformed caribstat series id '${quoteInput(id, 120)}': ${why}. ${example} Add '#Row Label' to select one row.`, {
+  return new ToolError(`Malformed caribstat series id '${quoteInput(id, 120)}': ${why}. ${example} Add '#Row Label' (over HTTP, &row=<label>) to select one row.`, {
     series_id: quoteInput(id, 200)
   });
 }
@@ -2300,7 +2679,7 @@ function parseCaribstatId(id) {
   if (bits[0]?.toLowerCase() === "cbb") {
     if (bits.length < 3) {
       throw new ToolError(
-        `Malformed caribstat series id '${id}'. Central Bank of Barbados ids have the form 'caribstat/CBB/{category}/{sheet}', e.g. 'caribstat/CBB/balance-of-payments-reports/analytical-summary'. Add '#Row Label' to select one row.`,
+        `Malformed caribstat series id '${id}'. Central Bank of Barbados ids have the form 'caribstat/CBB/{category}/{sheet}', e.g. 'caribstat/CBB/balance-of-payments-reports/analytical-summary'. Add '#Row Label' (over HTTP, &row=<label>) to select one row.`,
         { series_id: id }
       );
     }
@@ -2319,7 +2698,7 @@ function parseCaribstatId(id) {
   }
   if (bits.length < 3) {
     throw new ToolError(
-      `Malformed caribstat series id '${id}'. Expected 'caribstat/{PROVIDER}/{table}/{ISO3}.{freq}', e.g. 'caribstat/ECCB/total-public-sector-debt/AIA.a'. Add '#Row Label' to select one row.`,
+      `Malformed caribstat series id '${id}'. Expected 'caribstat/{PROVIDER}/{table}/{ISO3}.{freq}', e.g. 'caribstat/ECCB/total-public-sector-debt/AIA.a'. Add '#Row Label' (over HTTP, &row=<label>) to select one row.`,
       { series_id: id }
     );
   }
@@ -2501,6 +2880,14 @@ async function fetchCaribstatSeries(id, opts = {}) {
     });
   } catch (e) {
     if (e instanceof Error && /HTTP 404/.test(e.message)) {
+      const cbb = parsed.provider === "CBB" ? CARIBSTAT_CATALOGUE.filter((x) => x.provider === "CBB") : [];
+      if (cbb.length) {
+        const known = cbb.find((x) => x.table === parsed.table);
+        throw new ToolError(
+          `No CaribStat series '${canonicalCaribstatBase(parsed)}'. ` + (known ? `The Central Bank of Barbados table '${known.table}' has these sheets: ${known.sheets.join(", ")}.` : `The Central Bank of Barbados tables are: ${cbb.map((x) => x.table).join(", ")}.`),
+          { series_id: canonicalCaribstatBase(parsed), api_url: apiUrl, no_published_data: true, ...known ? { available_sheets: known.sheets } : { available_tables: cbb.map((x) => x.table) } }
+        );
+      }
       throw new ToolError(
         `No CaribStat series '${canonicalCaribstatBase(parsed)}'. That combination of table, country and frequency is not collected. Not every table exists at every frequency: consumer-price-index is annual and quarterly only, and public-sector-debt is annual only.`,
         { series_id: canonicalCaribstatBase(parsed), api_url: apiUrl, no_published_data: true }
@@ -2509,7 +2896,14 @@ async function fetchCaribstatSeries(id, opts = {}) {
     throw e;
   }
   doc = sanitiseDoc(doc);
-  const row = selectRow(doc, parsed.row);
+  let want = parsed.row;
+  if (parsed.provider === "CBB") {
+    const named = nameCbbRows(doc, `${parsed.table}/${parsed.sheet}`);
+    doc = named.doc;
+    if (want) want = named.resolve(want);
+  }
+  const row = selectRow(doc, want);
+  const unit = row.unit ?? (parsed.provider === "CBB" ? cbbUnit(`${parsed.table}/${parsed.sheet}`, row.label) : void 0);
   const future = new Set(Array.isArray(doc.future_periods) ? doc.future_periods : []);
   const observations = future.size ? row.observations.map((o) => future.has(o.period) && o.value !== null ? { ...o, note: bankFutureNote(o.period) } : o) : row.observations;
   let defaultRow;
@@ -2521,7 +2915,8 @@ async function fetchCaribstatSeries(id, opts = {}) {
   return {
     doc,
     label: row.label,
-    unit: row.unit,
+    unit,
+    ...parsed.provider === "CBB" && !unit ? { unitNote: CBB_UNIT_NOTE } : {},
     observations,
     apiUrl,
     canonicalBase: canonicalCaribstatBase(parsed),
@@ -2620,6 +3015,161 @@ function sanitiseDoc(doc) {
     series: doc.series.map((s) => ({ ...s, label: cleanLabel(s.label) }))
   };
 }
+var split = (index, heading, first, second, collected = heading) => [
+  [index, collected, `${heading}: ${first}`],
+  [index + 1, "", `${heading}: ${second}`]
+];
+var DEPOSIT_LABELS = [
+  [0, "Central Bank"],
+  [2, "Other Depository Corporations"],
+  [5, "Government"],
+  [7, "Non-Residents"],
+  [10, "Other Financial Corporations"],
+  [12, "Public Non-Financial Corporations"],
+  [14, "Private Non-Financial Corporations"],
+  [16, "Other Resident Sectors"]
+].flatMap(([i, holder]) => split(i, holder, "Transferable", "Other"));
+var CBB_LABELS = {
+  "trade-in-goods-barbados/g1": {
+    misleading: true,
+    rows: [
+      [0, "G3A", "Imports (CIF)"],
+      [1, "Total", "Exports (FOB): Total"],
+      [2, "G2", "Exports (FOB): Domestic"],
+      [3, "G4A", "Exports (FOB): Re-Exports"]
+    ]
+  },
+  "labour-statistics/table-i5d": {
+    misleading: true,
+    rows: [
+      "Employer",
+      "Government Employee - Total",
+      "Private Employee - Total",
+      "Self Employed - Total",
+      "Unpaid Family Worker - Total",
+      "Apprentice - Total",
+      "Other - Total",
+      "Not Stated - Total",
+      "Total"
+    ].flatMap((status, i) => split(i * 2, status, "Male", "Female"))
+  },
+  "labour-statistics/table-i5e": {
+    misleading: true,
+    rows: ["1 Month or less", "Between 1 and 3 Months", "Between 3 Months and 1 Year", "Over 1 Year", "Not Stated"].flatMap((length, i) => split(i * 2, length, "Male", "Female"))
+  },
+  "interest-rates/e1": {
+    misleading: true,
+    rows: [
+      ...split(0, "Deposits: Savings", "Min", "Max"),
+      ...split(2, "Deposits: Time: 3 Months", "Min", "Max", "Deposits: Time"),
+      ...split(4, "Deposits: Time: 6 Months", "Min", "Max", "(Percentage Per Annum): (Percentage Per Annum)"),
+      ...split(6, "Deposits: Time: 12 Months", "Min", "Max", ""),
+      [8, "(Percentage Per Annum): Weighted Average", "Deposits: Weighted Average"],
+      ...split(9, "Loans: Prime Lending", "Min", "Max"),
+      ...split(12, "Loans: Weighted Average", "Total Loans", "Selected Loans")
+    ]
+  },
+  "commercial-banks-deposit-liabilities/bankdeptot": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/cudeposits": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/partiiideptot": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/b2c5": {
+    rows: [
+      [3, "TOTAL: TOTAL", "New Credit Extended: TOTAL"],
+      [19, "PROVISIONAL: Platinum", "Total Number of Cards Issued: Platinum"],
+      [20, "Other", "Total Number of Cards Issued: Other"]
+    ]
+  },
+  "statistics/loans-deposits": {
+    misleading: true,
+    rows: [[8, "BD$Millions: FOREIGN CURRENCY", "LOAN/DEPOSIT RATIO (%): FOREIGN CURRENCY"]]
+  },
+  "statistics/b2f": { rows: [[14, "PROVISIONAL: Derivatives", "OTHER: Derivatives"]] },
+  "statistics/b3f": {
+    rows: [
+      [4, "INVESTMENT PORTFOLIO BY COUNTRY - BOOK VALUE: Shares & Other Equity (Excl. Venture Capital)", "BARBADOS: Shares & Other Equity (Excl. Venture Capital)"],
+      [5, "INVESTMENT PORTFOLIO BY COUNTRY - BOOK VALUE: Derivatives", "BARBADOS: Derivatives"],
+      [14, "PROVISIONAL: Derivatives", "OTHER: Derivatives"]
+    ]
+  },
+  "international-reserves/internationalreserves": {
+    rows: [[2, "TOTAL: TOTAL", "GROSS FOREIGN ASSETS: TOTAL"], [17, "Other: Other", "RESERVE LIABILITIES: Other"]]
+  },
+  "depository-corporations-survey/dcs-broadmoney": { rows: [[5, "Total", "DOMESTIC CLAIMS: Total"]] },
+  "tourism/h1-processing": { rows: [[11, "Total", "Total Long-Stay Arrivals: Total"]] }
+};
+var CBB_SHEET_FLOWS = { "trade-in-goods-barbados/g2b": "Domestic exports" };
+function nameCbbRows(doc, key) {
+  const plain = (label) => label.replace(/\s+/g, " ").trim().toLowerCase();
+  const rule = CBB_LABELS[key];
+  const rows = rule?.rows ?? [];
+  const fits = rows.every(([i, collected, printed]) => {
+    const label = doc.series[i] && plain(doc.series[i].label);
+    return label === plain(collected) || label === plain(printed);
+  });
+  const printedAt = new Map(fits ? rows.map(([i, , printed]) => [i, printed]) : []);
+  const stale = new Set(!fits && rule?.misleading ? rows.map(([, collected]) => plain(collected)) : []);
+  const labelled = doc.series.map((s, i) => printedAt.has(i) ? { ...s, label: printedAt.get(i) } : s);
+  const flow = CBB_SHEET_FLOWS[key];
+  const series = labelled.filter((s) => plain(s.label) && !stale.has(plain(s.label))).map((s) => flow ? { ...s, label: `${flow}: ${s.label}` } : s);
+  const withheld = labelled.length - series.length;
+  return {
+    doc: { ...doc, series },
+    resolve: (want) => {
+      if (series.some((s) => s.label === want)) return want;
+      const full = `${flow}: ${want}`;
+      if (flow && series.some((s) => plain(s.label).startsWith(plain(full.replace(/\s*\[\d+.*$/, ""))))) return full;
+      const loose = series.filter((s) => plain(s.label) === plain(want));
+      if (loose.length) return loose.length === 1 ? loose[0].label : want;
+      const position = /^\s*\[(\d+)(?:\s+of\s+\d+)?\]/i.exec(want);
+      const old = position ? rows.filter(([, collected]) => !collected)[Number(position[1]) - 1] : rows.find(([, collected], i) => collected && plain(collected) === plain(want) && rows[i + 1]?.[1] !== "");
+      if (fits && old) return old[2];
+      if (withheld && (position || stale.has(plain(want)))) {
+        throw new ToolError(
+          `StatCite does not serve row '${quoteInput(want, 80)}' of ${key}. ` + (stale.size ? "The sheet's layout has changed since its labels were checked against the bank's workbook, so what this row measures cannot be shown. " : "The bank's workbook prints no heading for that column, so what it measures cannot be shown. ") + `Available rows: ${rowList(rowNames({ ...doc, series }, true))}`,
+          { table: key, country: doc.country.iso3, withheld_rows: withheld, available_rows: rowNames({ ...doc, series }) }
+        );
+      }
+      return want;
+    }
+  };
+}
+var CBB_UNIT_NOTE = "The unit is not recorded here. Check the bank's table before quoting this value.";
+var CBB_UNITS = Object.fromEntries([
+  ["BD$ millions", "balance-of-payments-reports", ["standard-summary", "financial-account-balances", "net-acquision-of-assets", "net-incurrence-of-liabilities", "financial-account-summary", "other-services", "primary-income", "secondary-income", "transport", "current-account", "analytical-summary", "capital-account", "travel", "government-nie"]],
+  ["BD$ millions", "gross-domestic-product", ["real-gdp-2016-prices", "real-gdp-2010-prices"]],
+  ["BD$ millions", "statistics", ["depositorycorporations", "monetaryauthorities", "loans-deposits"]],
+  ["BD$000", "statistics", ["b2f", "b3f"]],
+  ["BD$000", "commercial-banks-deposit-liabilities", ["bankdeptot", "cudeposits", "partiiideptot", "bankloantot", "culoans", "partiiiloantot", "b2c-expanded", "b2c1", "b2c2", "b2c3", "b2c4"]],
+  ["BD$000", "commercial-banks-provisional-deposit-liabilities", ["b2e1a", "b2e", "b2e1", "b2e2", "b2e3", "b2e4"]],
+  ["BD$000", "depository-corporations-survey", ["dcs-broadmoney", "dcs-domestic-claims-expanded"]],
+  ["BD$000", "international-reserves", ["nda", "internationalreserves"]],
+  ["BD$000", "trade-in-goods-barbados", ["g1", "g1a", "g2a", "g2b", "g3a", "g3b", "g4a", "g4b"]],
+  ["BD$ per unit of the named currency", "exchange-rates-cbob", ["e3", "e4"]],
+  ["%", "financial-soundness-indicators", ["core-fis-for-deposit-takers"]],
+  ["%", "inflation-and-retail-price-index", ["inflation"]],
+  ["% per annum", "interest-rates", ["e1"]],
+  ["%", "interest-rates", ["e2"]],
+  ["'000 persons", "labour-statistics", ["table-i5", "table-i5a", "table-i5b", "table-i5c1", "table-i5c2", "table-i5d", "table-i5e"]],
+  ["Index (1982 = 100)", "index-of-industrial-production", ["1982-avg", "1982-eop"]],
+  ["Index (1994 = 100)", "index-of-industrial-production", ["1994-avg", "1994-eop"]],
+  ["Index (1980 = 100)", "the-wages-index", ["wagesindex"]],
+  ["Index (October 1965 = 100)", "inflation-and-retail-price-index", ["oct1965-avg", "oct1965-eop"]],
+  ["Index (March 1980 = 100)", "inflation-and-retail-price-index", ["mar1980-avg", "mar1980-eop"]],
+  ["Index (May 1994 = 100)", "inflation-and-retail-price-index", ["may1994-avg", "may1994-eop"]],
+  ["Index (July 2001 = 100)", "inflation-and-retail-price-index", ["jul2001-avg", "jul2001-eop", "jul2001-avg-rw", "jul2001-eop-rw"]],
+  ["Index (July 2018 = 100)", "inflation-and-retail-price-index", ["jul2018-avg-rw", "jul2018-eop-rw"]]
+].flatMap(([unit, table, sheets]) => sheets.map((sheet) => [`${table}/${sheet}`, unit])));
+var CBB_ROW_UNITS = /* @__PURE__ */ new Map([
+  ["12-Month Inflation", "%"],
+  ["Point-to-Point Inflation", "%"],
+  ["Real Gross Domestic Product per Capita", void 0]
+]);
+function cbbUnit(key, label) {
+  if (label.includes("%")) return "%";
+  if (CBB_ROW_UNITS.has(label)) return CBB_ROW_UNITS.get(label);
+  const unit = CBB_UNITS[key];
+  return label.includes("(000)") && !unit?.startsWith("'000") ? "thousands" : unit;
+}
 var NA_2018_WITHHELD = ["GRD", "KNA", "XCU"];
 var CARIBSTAT_CATALOGUE = [
   {
@@ -2629,7 +3179,12 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q"],
     geographies: 9,
     sampleRow: "Central Government Debt",
-    topics: ["debt", "public sector debt", "government debt", "external debt", "domestic debt"]
+    topics: ["debt", "public sector debt", "government debt", "external debt", "domestic debt"],
+    rows: {
+      "public sector debt": { row: "Public Sector Debt" },
+      "external debt": { row: "Public Sector External Debt" },
+      "domestic debt": { row: "Public Sector Domestic Debt" }
+    }
   },
   {
     provider: "ECCB",
@@ -2648,7 +3203,17 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q", "m"],
     geographies: 9,
     sampleRow: "Total Revenue and Grants",
-    topics: ["fiscal", "revenue", "expenditure", "budget", "deficit", "tax", "grants"]
+    topics: ["fiscal", "revenue", "expenditure", "government spending", "budget", "deficit", "tax", "grants", "fiscal balance", "primary balance"],
+    rows: {
+      "fiscal balance": { row: "Overall Balance (after Grants)" },
+      "primary balance": { row: "Primary Balance (after Grants)" },
+      "deficit": { row: "Overall Balance (after Grants)" },
+      "budget": { row: "Overall Balance (after Grants)" },
+      "expenditure": { row: "Current Expenditure" },
+      "government spending": { row: "Current Expenditure" },
+      "tax": { row: "Tax Revenue" },
+      "grants": { row: "Grants" }
+    }
   },
   {
     provider: "ECCB",
@@ -2666,7 +3231,8 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q", "m"],
     geographies: 9,
     sampleRow: "Broad Money Liabilities (M2)",
-    topics: ["money supply", "monetary", "m2", "credit", "deposits", "reserves"]
+    topics: ["money supply", "monetary", "m2", "credit", "deposits"],
+    rows: { "credit": { row: "Claims On Private Sector" } }
   },
   {
     provider: "ECCB",
@@ -2675,7 +3241,8 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q", "m"],
     geographies: 9,
     sampleRow: "Discount Rate",
-    topics: ["interest rate", "lending rate", "deposit rate", "spread"]
+    topics: ["interest rate", "lending rate", "deposit rate", "spread"],
+    rows: { "lending rate": { row: "Banks Prime Loan Rate: Min." }, "deposit rate": { row: "Savings Deps.: Minimum NC" } }
   },
   {
     provider: "ECCB",
@@ -2684,7 +3251,8 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q", "m"],
     geographies: 9,
     sampleRow: "Total Visitor Arrivals",
-    topics: ["tourism", "visitors", "arrivals", "cruise", "stayover"]
+    topics: ["tourism", "tourist", "visitors", "arrivals", "cruise", "stayover", "stay over"],
+    rows: { "cruise": { row: "Cruise Ship Passengers" }, "stayover": { row: "Stay-Over Arrivals" }, "stay over": { row: "Stay-Over Arrivals" } }
   },
   // Added 2026-11-03 (A-061). The three national-accounts tables are 2018
   // base-year and cover six geographies: Grenada, St Kitts and Nevis and the
@@ -2726,7 +3294,8 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a"],
     geographies: 9,
     sampleRow: "Current Account as % of GDP",
-    topics: ["balance of payments", "current account", "bop", "exports", "imports", "external balance"]
+    topics: ["balance of payments", "current account", "bop", "exports", "imports", "external balance"],
+    rows: { "exports": { row: "Goods and Services Credit (Exports)" }, "imports": { row: "Goods and Services Debit (Imports)" } }
   },
   {
     provider: "ECCB",
@@ -2735,7 +3304,8 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a"],
     geographies: 9,
     sampleRow: "Net International Investment Position",
-    topics: ["international investment position", "iip", "external assets", "external liabilities", "foreign investment"]
+    topics: ["international investment position", "iip", "external assets", "external liabilities", "foreign investment", "reserves", "international reserves", "foreign reserves"],
+    rows: { "reserves": { row: "Reserve assets" }, "international reserves": { row: "Reserve assets" }, "foreign reserves": { row: "Reserve assets" } }
   },
   {
     // Each source row publishes as six series, one per direction and partner,
@@ -2756,7 +3326,13 @@ var CARIBSTAT_CATALOGUE = [
     freqs: ["a", "q", "m"],
     geographies: 9,
     sampleRow: "Trade Balance",
-    topics: ["trade", "trade balance", "merchandise trade", "exports", "imports", "re-exports", "sitc"]
+    topics: ["trade", "trade balance", "merchandise trade", "exports", "imports", "re-exports", "domestic exports", "sitc"],
+    rows: {
+      "exports": { row: "Total Exports" },
+      "imports": { row: "Total Imports" },
+      "re-exports": { row: "Re-Exports" },
+      "domestic exports": { row: "Domestic Exports" }
+    }
   },
   {
     provider: "ECCB",
@@ -2786,15 +3362,17 @@ var CARIBSTAT_CATALOGUE = [
     title: "Balance of Payments (BOP)",
     sheets: ["standard-summary", "financial-account-balances", "net-acquision-of-assets", "net-incurrence-of-liabilities", "financial-account-summary", "other-services", "primary-income", "secondary-income", "transport", "current-account", "analytical-summary", "capital-account", "travel", "government-nie"],
     sampleRow: "1. CURRENT ACCOUNT",
-    topics: ["balance of payments", "bop", "current account", "capital account", "trade balance"]
+    topics: ["balance of payments", "bop", "current account", "capital account"],
+    rows: { "capital account": { sheet: "capital-account", row: "Capital Account Balance" } }
   },
   {
     provider: "CBB",
     table: "commercial-banks-deposit-liabilities",
     title: "Loan Assets And Deposit Liability",
     sheets: ["bankdeptot", "cudeposits", "partiiideptot", "bankloantot", "culoans", "partiiiloantot"],
-    sampleRow: "Central Bank",
-    topics: ["deposit liabilities", "commercial banks", "loan assets", "bank deposits"]
+    sampleRow: "Total  Deposits",
+    topics: ["deposit liabilities", "commercial banks", "loan assets", "bank deposits"],
+    rows: { "loan assets": { sheet: "bankloantot", row: "Total Loans" } }
   },
   {
     provider: "CBB",
@@ -2810,14 +3388,19 @@ var CARIBSTAT_CATALOGUE = [
     title: "Depository Corporation Survey",
     sheets: ["dcs-broadmoney", "dcs-domestic-claims-expanded"],
     sampleRow: "Claims on Non Residents",
-    topics: ["depository corporations", "broad money", "domestic claims", "money supply"]
+    topics: ["depository corporations", "broad money", "domestic claims", "money supply"],
+    rows: {
+      "broad money": { sheet: "dcs-broadmoney", row: "Total Broad Money" },
+      "money supply": { sheet: "dcs-broadmoney", row: "Total Broad Money" },
+      "domestic claims": { sheet: "dcs-broadmoney", row: "DOMESTIC CLAIMS: Total" }
+    }
   },
   {
     provider: "CBB",
     table: "exchange-rates-cbob",
     title: "Exchange Rates",
     sheets: ["e3", "e4"],
-    sampleRow: "Stg",
+    sampleRow: "US$",
     topics: ["exchange rate", "currency", "fx", "barbados dollar"]
   },
   {
@@ -2826,15 +3409,20 @@ var CARIBSTAT_CATALOGUE = [
     title: "Core Financial Soundness Indicators for Deposit Takers",
     sheets: ["core-fis-for-deposit-takers"],
     sampleRow: "Regulatory capital to risk-weighted assets",
-    topics: ["financial soundness", "capital adequacy", "fsi", "deposit takers", "bank stability"]
+    topics: ["financial soundness", "capital adequacy", "fsi", "deposit takers", "bank stability", "nonperforming loans", "non-performing loans"],
+    rows: {
+      "nonperforming loans": { sheet: "core-fis-for-deposit-takers", row: "Nonperforming loans to total gross loans" },
+      "non-performing loans": { sheet: "core-fis-for-deposit-takers", row: "Nonperforming loans to total gross loans" }
+    }
   },
   {
     provider: "CBB",
     table: "gross-domestic-product",
     title: "Gross Domestic Product (GDP)",
     sheets: ["real-gdp-2016-prices", "real-gdp-2010-prices"],
-    sampleRow: "Agriculture and Fishing",
-    topics: ["gdp", "growth", "output", "sectors", "real gdp"]
+    sampleRow: "Gross Domestic Product at Constant Prices",
+    topics: ["gdp", "growth", "output", "sectors", "real gdp"],
+    rows: { "sectors": { sheet: "real-gdp-2016-prices", row: "Agriculture and Fishing" } }
   },
   {
     provider: "CBB",
@@ -2850,15 +3438,21 @@ var CARIBSTAT_CATALOGUE = [
     title: "Retail Price Index (RPI) and Rate of Inflation",
     sheets: ["inflation", "jul2001-eop-rw", "jul2018-avg-rw", "jul2018-eop-rw", "jul2001-avg-rw", "jul2001-eop", "may1994-eop", "jul2001-avg", "mar1980-avg", "mar1980-eop", "may1994-avg", "oct1965-avg", "oct1965-eop"],
     sampleRow: "12 MONTH MOVING AVERAGE[4]",
-    topics: ["inflation", "retail price index", "rpi", "prices", "cost of living"]
+    topics: ["inflation", "retail price index", "rpi", "prices", "cost of living"],
+    rows: { "retail price index": { sheet: "jul2018-eop-rw", row: "All Items" }, "rpi": { sheet: "jul2018-eop-rw", row: "All Items" } }
   },
   {
     provider: "CBB",
     table: "interest-rates",
     title: "Selected Interest Rates, Comparative Treasury Bill Rates and Bank Rates",
     sheets: ["e1", "e2"],
-    sampleRow: "Deposits: Savings",
-    topics: ["interest rate", "treasury bill", "bank rate", "lending rate", "deposit rate"]
+    sampleRow: "Loans: Weighted Average: Total Loans",
+    topics: ["interest rate", "treasury bill", "bank rate", "lending rate", "deposit rate"],
+    rows: {
+      "treasury bill": { sheet: "e2", row: "Treasury Bill Rate - Barbados*" },
+      "bank rate": { sheet: "e2", row: "Bank Rate - Barbados" },
+      "deposit rate": { sheet: "e1", row: "Deposits: Weighted Average" }
+    }
   },
   {
     provider: "CBB",
@@ -2866,15 +3460,31 @@ var CARIBSTAT_CATALOGUE = [
     title: "Monetary Base and Net Domestic Assets",
     sheets: ["nda", "internationalreserves"],
     sampleRow: "NIR",
-    topics: ["international reserves", "foreign reserves", "monetary base", "net domestic assets"]
+    topics: ["international reserves", "foreign reserves", "monetary base", "net domestic assets", "reserves", "net international reserves"],
+    rows: {
+      "net international reserves": { sheet: "internationalreserves", row: "NET INTL RESERVES: NET INTL RESERVES" },
+      "international reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "foreign reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "monetary base": { sheet: "nda", row: "MB" },
+      "net domestic assets": { sheet: "nda", row: "NDA" }
+    }
   },
   {
     provider: "CBB",
     table: "labour-statistics",
     title: "Labour Statistics",
-    sheets: ["table-i5d", "table-i5b", "table-i5f", "table-i5", "table-i5c2", "table-i5a", "table-i5c1", "table-i5e"],
-    sampleRow: "Employer",
-    topics: ["labour", "labor", "unemployment", "employment", "jobs", "wages"]
+    // table-i5 is put first by hand: it holds the headline rates.
+    sheets: ["table-i5", "table-i5d", "table-i5b", "table-i5f", "table-i5c2", "table-i5a", "table-i5c1", "table-i5e"],
+    sampleRow: "Unemployment Rates (%)",
+    topics: ["labour", "labor", "unemployment", "employment", "jobs", "labour force", "labor force"],
+    rows: {
+      "unemployment": { sheet: "table-i5", row: "Unemployment Rates (%)" },
+      "labour force": { sheet: "table-i5", row: "Total Labour Force (000)" },
+      "labor force": { sheet: "table-i5", row: "Total Labour Force (000)" },
+      "employment": { sheet: "table-i5", row: "No. of Persons Employed (000)" },
+      "jobs": { sheet: "table-i5", row: "No. of Persons Employed (000)" }
+    }
   },
   {
     provider: "CBB",
@@ -2897,16 +3507,30 @@ var CARIBSTAT_CATALOGUE = [
     table: "tourism",
     title: "Long Stay & Cruise Arrivals",
     sheets: ["h1-processing"],
-    sampleRow: "U.S.A",
-    topics: ["tourism", "arrivals", "visitors", "cruise", "long stay"]
+    sampleRow: "Total Long-Stay Arrivals: Total",
+    topics: ["tourism", "tourist", "arrivals", "visitors", "cruise", "long stay"],
+    rows: { "cruise": { sheet: "h1-processing", row: "Passenger Arrivals/Intransits" } }
   },
   {
     provider: "CBB",
     table: "trade-in-goods-barbados",
     title: "Trade in Goods",
-    sheets: ["g2b", "g3b", "g4b", "g1a", "g2a", "g3a", "g4a", "g1"],
-    sampleRow: "FOOD AND BEVERAGES: Sugar",
-    topics: ["trade in goods", "imports", "exports", "re-exports", "merchandise trade"]
+    // g1 is put first by hand: it holds the totals.
+    sheets: ["g1", "g2b", "g3b", "g4b", "g1a", "g2a", "g3a", "g4a"],
+    sampleRow: "Balance of Visible Trade",
+    topics: ["trade in goods", "imports", "sugar", "rum", "molasses", "sugar exports", "rum exports", "molasses exports", "exports", "re-exports", "domestic exports", "merchandise trade", "trade balance"],
+    rows: {
+      "imports": { sheet: "g1", row: "Imports (CIF)" },
+      "sugar": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Sugar" },
+      "rum": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Rum" },
+      "molasses": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Molasses" },
+      "sugar exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Sugar" },
+      "rum exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Rum" },
+      "molasses exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Molasses" },
+      "exports": { sheet: "g1", row: "Exports (FOB): Total" },
+      "re-exports": { sheet: "g1", row: "Exports (FOB): Re-Exports" },
+      "domestic exports": { sheet: "g1", row: "Exports (FOB): Domestic" }
+    }
   }
 ];
 var ECCB_GEOGRAPHIES = {
@@ -2929,7 +3553,7 @@ var ECCB_GEOGRAPHY_WORDS = [
   ["LCA", /\b(lucia|lucians?)\b/g],
   ["MSR", /\b(montserrat|montserratians?)\b/g],
   ["VCT", /\b(vincent|vincentians?|grenadines)\b/g],
-  ["XCU", /\b(eccu|eastern caribbean|eccb|oecs)\b/g]
+  ["XCU", /\b(eccu|xcu|eastern caribbean|eccb|oecs)\b/g]
 ];
 var BARBADOS_WORDS = /\b(barbados|bajans?|barbadians?|bdos|brb|cbb|cbob)\b/;
 var queryWords = (query) => ` ${query.toLowerCase().replace(/[^a-z0-9.]+/g, " ")} `;
@@ -2955,9 +3579,11 @@ function searchCaribstat(query, limit = 4) {
   const q = query.toLowerCase().trim();
   if (!q) return [];
   const named = eccbGeographiesIn(q);
-  const words = queryWords(q);
+  const words = queryWords(q).replace(/\bimport(ed|ing|ers?|ation|ations)?\b/g, "imports");
   const w = words.trim();
   if (!w) return [];
+  const importing = /\bimports\b/.test(words);
+  const isExport = (row) => importing && /\bexports?\b/i.test(row);
   const caribbeanIntent = named.length > 0 || /\bcaribbean\b/.test(words) || BARBADOS_WORDS.test(words);
   const barbadosOnly = BARBADOS_WORDS.test(words) && named.length === 0;
   const eccbOnly = named.length > 0 && !BARBADOS_WORDS.test(words);
@@ -2972,22 +3598,37 @@ function searchCaribstat(query, limit = 4) {
       iso3 = covered[0] ?? "AIA";
     }
     let score = 0;
-    for (const t of e.topics) {
+    let best;
+    let bestWords = 0;
+    const mapped = Object.keys(e.rows ?? {});
+    for (const t of [...mapped, ...e.topics.filter((x) => !mapped.includes(x))]) {
+      if (isExport(e.rows?.[t]?.row ?? "")) continue;
       const tw = queryWords(t).trim();
-      if (tw && new RegExp(`\\b${tw.replace(/\./g, "\\.")}s?\\b`).test(words)) score += t.split(" ").length * 2;
+      if (tw && new RegExp(`\\b${tw.replace(/\./g, "\\.")}s?\\b`).test(words)) {
+        score += t.split(" ").length * 2;
+        const n = tw.split(" ").length;
+        if (n > bestWords) {
+          bestWords = n;
+          best = e.rows?.[t];
+        }
+      }
     }
     const namesTable = words.includes(queryWords(e.title));
     if (namesTable) score += 3;
     if (score > 0 && !caribbeanIntent && !namesTable) continue;
     if (score === 0 && caribbeanIntent) score = 1;
     if (score === 0) continue;
-    const id = e.provider === "ECCB" ? `caribstat/ECCB/${e.table}/${iso3}.${e.freqs?.[0] ?? "a"}` : `caribstat/CBB/${e.table}/${e.sheets?.[0]}`;
+    const row = (best?.row ?? e.sampleRow).replace(/: Exports:/, importing ? ": Imports:" : "$&");
+    if (isExport(row)) continue;
+    const id = e.provider === "ECCB" ? `caribstat/ECCB/${e.table}/${iso3}.${e.freqs?.[0] ?? "a"}` : `caribstat/CBB/${e.table}/${best?.sheet ?? e.sheets?.[0]}`;
     out.push({
-      entry: e,
+      // The row that answers the query travels as sampleRow, so every caller
+      // that prints a row prints the right one.
+      entry: { ...e, sampleRow: row },
       iso3,
       id,
       score,
-      why: e.provider === "ECCB" ? `${e.title}, ${e.geographies} ECCB geographies${e.withheld?.length ? ` (not ${e.withheld.join(", ")})` : ""}, ${(e.freqs ?? []).join("/")}` : `${e.title}, Barbados, ${(e.sheets ?? []).length} sheet(s)`
+      why: e.provider === "ECCB" ? `${e.title}, ${e.geographies} ECCB geographies${e.withheld?.length ? ` (not ${e.withheld.join(", ")})` : ""}, ${(e.freqs ?? []).join("/")}` : `${e.title}, Barbados, sheets: ${(e.sheets ?? []).join(", ")}`
     });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, limit).map(({ entry, iso3, id, why, score }) => ({ entry, iso3, id, why, topical: score > 1 }));
@@ -3050,39 +3691,40 @@ var F = ["fiscal"];
 var FG = ["fiscal", "growth"];
 var FC = ["fiscal", "current_account"];
 var FGC = ["fiscal", "growth", "current_account"];
+var FGCI = ["fiscal", "growth", "current_account", "inflation"];
 var JUL = "July to June";
 var APR = "April to March";
 var OCT = "October to September";
 var AUG = "August to July";
 var IMF_YEAR_BASIS = {
-  BGD: { labelled: "end", months: JUL, subjects: FGC },
+  BGD: { labelled: "end", months: JUL, subjects: FGCI },
   BHS: { labelled: "end", months: JUL, subjects: F },
   BRB: { labelled: "end", months: APR, subjects: F },
   BTN: { labelled: "end", months: JUL, subjects: FC },
   BWA: { labelled: "start", months: APR, subjects: F },
   DMA: { labelled: "start", months: JUL, subjects: F },
-  EGY: { labelled: "end", months: JUL, subjects: FGC },
+  EGY: { labelled: "end", months: JUL, subjects: FGCI },
   ETH: { labelled: "end", months: JUL, subjects: FGC },
   FJI: { labelled: "start", months: AUG, subjects: F },
-  FSM: { labelled: "end", months: OCT, subjects: FGC },
-  HTI: { labelled: "end", months: OCT, subjects: FGC },
-  IND: { labelled: "start", months: APR, subjects: FGC },
-  IRN: { labelled: "start", months: "21 March to 20 March", subjects: FGC },
+  FSM: { labelled: "end", months: OCT, subjects: FGCI },
+  HTI: { labelled: "end", months: OCT, subjects: FGCI },
+  IND: { labelled: "start", months: APR, subjects: FGCI },
+  IRN: { labelled: "start", months: "21 March to 20 March", subjects: FGCI },
   JAM: { labelled: "start", months: APR, subjects: F },
   LCA: { labelled: "end", months: APR, subjects: F },
   LSO: { labelled: "start", months: APR, subjects: FGC },
-  MHL: { labelled: "end", months: OCT, subjects: FGC },
-  MMR: { labelled: "end", subjects: FGC },
+  MHL: { labelled: "end", months: OCT, subjects: FGCI },
+  MMR: { labelled: "end", subjects: FGCI },
   MUS: { labelled: "start", months: JUL, subjects: F },
-  NPL: { labelled: "end", months: AUG, subjects: FGC },
-  NRU: { labelled: "end", months: JUL, subjects: FGC },
-  PAK: { labelled: "end", months: JUL, subjects: FGC },
-  PLW: { labelled: "end", months: OCT, subjects: FGC },
+  NPL: { labelled: "end", months: AUG, subjects: FGCI },
+  NRU: { labelled: "end", months: JUL, subjects: FGCI },
+  PAK: { labelled: "end", months: JUL, subjects: FGCI },
+  PLW: { labelled: "end", months: OCT, subjects: FGCI },
   PRI: { labelled: "end", months: JUL, subjects: FG },
   SWZ: { labelled: "start", months: APR, subjects: F },
-  TON: { labelled: "end", months: JUL, subjects: FGC },
+  TON: { labelled: "end", months: JUL, subjects: FGCI },
   TTO: { labelled: "end", months: OCT, subjects: F },
-  WSM: { labelled: "end", months: JUL, subjects: FGC }
+  WSM: { labelled: "end", months: JUL, subjects: FGCI }
 };
 var SUBJECTS = {
   GGXWDG_NGDP: "fiscal",
@@ -3092,11 +3734,13 @@ var SUBJECTS = {
   GGR_G01_GDP_PT: "fiscal",
   G_X_G01_GDP_PT: "fiscal",
   NGDP_RPCH: "growth",
+  PCPIPCH: "inflation",
   BCA_NGDPD: "current_account"
 };
 var SUBJECT_WORDS = {
   fiscal: "fiscal data",
   growth: "GDP growth",
+  inflation: "inflation",
   current_account: "current account data"
 };
 function parseImfSeriesId(seriesId) {
@@ -3256,7 +3900,23 @@ function lastOutturnPeriod(obs) {
   const nonNull = obs.filter((o) => o.value != null);
   return (nonNull.filter((o) => !/projection/i.test(o.note ?? "")).at(-1) ?? nonNull.at(-1))?.period;
 }
-function finishSeries(result, opts) {
+var SHORT_WINDOW = "You asked for years up to ";
+function shortWindowNote(result, served, opts) {
+  if (!opts.end || opts.limit === 1 || opts.needs) return void 0;
+  const last = served.filter((o) => o.value != null).at(-1)?.period;
+  if (!last || Number(last.slice(0, 4)) >= Number(opts.end)) return void 0;
+  const isSourceEnd = result.observations.filter((o) => o.value != null).at(-1)?.period === last;
+  const where = !isSourceEnd ? "in that range" : result.stored_copy ? "in the stored copy" : "from this source";
+  return `${SHORT_WINDOW}${opts.end}. The last value ${where} is ${last}.`;
+}
+var HELD_BACK = "Only the last ";
+function heldBackNote(obs, limit, more) {
+  const shown = obs[obs.length - limit].period;
+  const lastHeld = obs[obs.length - limit - 1].period.slice(0, 4);
+  const note = more ? `${HELD_BACK}${limit} periods are shown, from ${shown}. The first one held back is ${obs[0].period} or earlier.` : `${HELD_BACK}${limit} of ${obs.length} periods are shown, from ${shown}. The first one held back is ${obs[0].period}.`;
+  return obs[obs.length - 1].period.slice(0, 4) === lastHeld ? `${note} They are all at citation.api_url.` : `${note} Ask again with end_year=${lastHeld} to read the earlier ones.`;
+}
+function finishSeries(result, opts, recentOnly = false) {
   const windowed = filterPeriodRange(result.observations, opts.start, opts.end);
   let obs = windowed;
   const transform = opts.transform ?? "none";
@@ -3289,7 +3949,10 @@ function finishSeries(result, opts) {
     }
     obs = (outturns.length ? outturns : nonNull).slice(-1);
   } else if (opts.limit && opts.limit > 0 && obs.length > opts.limit) {
+    result.notes.push(heldBackNote(obs, opts.limit, recentOnly && !opts.start));
     obs = obs.slice(-opts.limit);
+  } else if (recentOnly && !opts.start && !opts.needs && obs.length) {
+    result.notes.push(`${HELD_BACK}${SDMX_RECENT} months were read, from ${result.observations[0].period}. Ask again with start_year to read any earlier ones.`);
   }
   if (result.stored_copy && (obs.length === 0 || opts.needs?.(obs) === false)) {
     throw copyFallsShort(result.series_id, result.citation.api_url ?? "");
@@ -3310,6 +3973,7 @@ function finishSeries(result, opts) {
     }
     const availStart = allValued[0].period;
     const availEnd = allValued[allValued.length - 1].period;
+    const available_range = recentOnly ? { end: availEnd } : { start: availStart, end: availEnd };
     const y = (p) => p.slice(0, 4);
     const before = opts.start ? [...allValued].reverse().find((o) => y(o.period) < opts.start) : void 0;
     const after = opts.end ? allValued.find((o) => y(o.period) > opts.end) : void 0;
@@ -3318,22 +3982,24 @@ function finishSeries(result, opts) {
       const win = opts.start && opts.end && opts.start === opts.end ? opts.start : `${opts.start ?? "\u2026"}\u2013${opts.end ?? "\u2026"}`;
       const near = [before, after].filter(Boolean).map((o) => `${o.period} (${o.value})`);
       throw new ToolError(
-        `The source publishes ${win} as missing for ${result.series_id}${result.country ? ` (${result.country.name})` : ""}. This is a gap inside the published range ${availStart}\u2013${availEnd}, not a window outside it.` + (near.length ? ` Nearest published values: ${near.join(" and ")}.` : ""),
+        `The source publishes ${win} as missing for ${result.series_id}${result.country ? ` (${result.country.name})` : ""}. This is a gap inside the published range ${recentOnly ? `that runs to ${availEnd}` : `${availStart}\u2013${availEnd}`}, not a window outside it.` + (near.length ? ` Nearest published values: ${near.join(" and ")}.` : ""),
         {
           series_id: result.series_id,
           no_published_data: false,
           gap_in_published_range: true,
-          available_range: { start: availStart, end: availEnd },
+          available_range,
           ...before ? { nearest_before: before } : {},
           ...after ? { nearest_after: after } : {}
         }
       );
     }
     throw new ToolError(
-      `No observations available for ${result.series_id}${result.country ? ` (${result.country.name})` : ""} in the requested window` + (opts.start || opts.end ? ` ${opts.start ?? "\u2026"}\u2013${opts.end ?? "\u2026"}` : "") + `. Published data exists for ${availStart}\u2013${availEnd}, adjust the year range.`,
-      { series_id: result.series_id, no_published_data: false, available_range: { start: availStart, end: availEnd } }
+      `No observations available for ${result.series_id}${result.country ? ` (${result.country.name})` : ""} in the requested window` + (opts.start || opts.end ? ` ${opts.start ?? "\u2026"}\u2013${opts.end ?? "\u2026"}` : "") + `. Published data ${recentOnly ? `runs to ${availEnd}` : `exists for ${availStart}\u2013${availEnd}`}, adjust the year range.`,
+      { series_id: result.series_id, no_published_data: false, available_range }
     );
   }
+  const shortNote = shortWindowNote(result, obs, opts);
+  if (shortNote) result.notes.push(shortNote);
   result.observations = obs;
   return result;
 }
@@ -3541,6 +4207,11 @@ async function indicatorFromFred(ctx, def, opts) {
   };
   return finishSeries(result, opts);
 }
+function reachesBack(opts, now) {
+  if (!opts.start) return Boolean(opts.end);
+  const lead = opts.transform && opts.transform !== "none" ? 12 : 0;
+  return now.getUTCFullYear() * 12 + now.getUTCMonth() - (Number(opts.start) * 12 - lead) >= SDMX_RECENT;
+}
 async function indicatorFromSdmx(ctx, def, country, opts) {
   const cfg = def.sdmx;
   const perCountry = cfg.key.includes("{ISO2}");
@@ -3562,7 +4233,20 @@ async function indicatorFromSdmx(ctx, def, country, opts) {
     }
   }
   const key = cfg.key.replace("{ISO2}", areaCode ?? "");
-  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : void 0, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const read = (full2) => fetchSdmxSeries(cfg.provider, cfg.flow, key, { full: full2, now: ctx.now ? ctx.now() : void 0, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const back = reachesBack(opts, ctx.now ? ctx.now() : /* @__PURE__ */ new Date());
+  let s = await read(back);
+  let full = back;
+  if (!back && (opts.needs?.(s.observations) === false || !filterPeriodRange(s.observations, opts.start, opts.end).some((o) => o.value != null))) {
+    const first = s.observations.find((o) => o.value != null)?.period;
+    const asked = opts.period ?? opts.start;
+    const allThereIs = !s.copiedAt && s.observations.length > 0 && s.observations.length < SDMX_RECENT;
+    const quarterOfMonths = key.startsWith("M.") && /Q/i.test(opts.period ?? "");
+    if (!allThereIs && !quarterOfMonths && (!first || !asked || asked < first || s.copiedAt)) {
+      s = await read(true);
+      full = true;
+    }
+  }
   if (s.observations.length === 0) {
     throw new ToolError(
       `${cfg.provider} publishes no ${def.label} series for ${country.name}. This is a coverage fact at the source, not a lookup failure.`,
@@ -3590,7 +4274,9 @@ async function indicatorFromSdmx(ctx, def, country, opts) {
       }),
       notes
     },
-    opts
+    opts,
+    // Fewer than were asked for is all there is.
+    !full && s.observations.length === SDMX_RECENT
   );
 }
 function buildSourceAttempts(ctx, def, country, opts) {
@@ -3696,6 +4382,11 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
           result.stale_primary_unqueried = staleNote.unqueried;
           result.notes.push(staleNote.text);
         }
+        const short = result.notes.findIndex((n) => n.startsWith(SHORT_WINDOW));
+        if (short >= 0 && attempts.length > 1) {
+          const call = ctx.surface === "rest" ? `GET /v1/compare?indicator=${def.key}&country=${country.iso3}&period=${opts.end}` : `compare_sources (indicator=${def.key}, country=${country.iso3}, period=${opts.end})`;
+          result.notes[short] += ` '${def.key}' also lists ${attempts.slice(1).map((a) => a.label).join(" and ")}, not queried for this request. Use ${call} to see whether another source has ${opts.end}.`;
+        }
       }
       return result;
     } catch (e) {
@@ -3713,10 +4404,12 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
       }
     }
   }
-  if (opts.strictSource && attempts.length > tried.length) {
+  const strictCut = opts.strictSource === true && attempts.length > tried.length;
+  if (strictCut && !attemptAbsent[0]) {
+    const miss = attemptDetails[0]?.no_published_data === false && attemptDetails[0].available_range ? attemptDetails[0] : {};
     throw new ToolError(
-      `Could not retrieve '${def.key}' for ${country.name} from its primary source (${tried[0].label}): ${errors.join(" | ")}. strict_source=true prevented fallback to ${attempts[1].label}` + (firstErrorWasTransient ? "; the failure looks transient. Retrying this query may succeed, or drop strict_source to accept the fallback source" : "") + ".",
-      { indicator: def.key, country: country.iso3, strict_source: true }
+      `Could not retrieve '${def.key}' for ${country.name} from its primary source (${tried[0].label}): ${errors.join(" | ").replace(/\.$/, "")}. strict_source=true prevented fallback to ${attempts[1].label}` + (firstErrorWasTransient ? "; the failure looks transient. Retrying this query may succeed, or drop strict_source to accept the fallback source" : "") + ".",
+      { ...miss, indicator: def.key, country: country.iso3, strict_source: true }
     );
   }
   const territory = integratedTerritoryNote(country.iso3, country.name);
@@ -3734,11 +4427,14 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
   const definitiveAbsence = !anyErrorWasTransient && attemptAbsent.length === tried.length && attemptAbsent.every(Boolean);
   if (definitiveAbsence) {
     const labels = tried.map((t) => t.label);
+    const unasked = attempts.slice(1).map((a) => a.label).join(" and ");
+    const nobody = strictCut ? `${labels[0]}, the primary source for '${def.key}', does not publish it for ${country.name}. strict_source=true kept StatCite from asking ${unasked}.` : `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}.`;
+    const strict = strictCut ? { strict_source: true } : {};
     const sources = tried.map((t, i) => ({ source: t.label, no_published_data: true, reason: cleanReason(errors[i]) }));
     const related2 = eccbRelated(def.key, country.iso3);
     if (related2) {
       throw new ToolError(
-        `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. The Eastern Caribbean Central Bank publishes a related series on its own definition: ` + related2.series.map((s) => `'${s.id}'`).join(" and ") + `. ${related2.definition} Fetch it with get_series and state that definition when you cite it. It is not substituted here because the measures differ.`,
+        `${nobody} The Eastern Caribbean Central Bank publishes a related series on its own definition: ` + related2.series.map((s) => `'${s.id}'`).join(" and ") + `. ${related2.definition} Fetch it with get_series and state that definition when you cite it. It is not substituted here because the measures differ.`,
         {
           ...absenceDetails,
           indicator: def.key,
@@ -3748,13 +4444,14 @@ async function getIndicatorCore(ctx, key, countryInput, opts = {}) {
           publisher_url: "https://www.eccb-centralbank.org/statistics",
           related_series: related2.series,
           definition_note: related2.definition,
-          sources
+          sources,
+          ...strict
         }
       );
     }
     throw new ToolError(
-      `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. This is a statement about what those sources publish, not a lookup failure. Some economies are not covered by every series.`,
-      { ...absenceDetails, indicator: def.key, country: country.iso3, no_published_data: true, sources },
+      `${nobody} This is a statement about what ${strictCut ? "that source publishes" : "those sources publish"}, not a lookup failure. Some economies are not covered by every series.`,
+      { ...absenceDetails, indicator: def.key, country: country.iso3, no_published_data: true, sources, ...strict },
       "no_published_data"
     );
   }
@@ -3930,6 +4627,27 @@ async function indicatorFromImfVintage(ctx, def, country, edition, flow, codeTem
 async function previousEditionObservations(ctx, def, country, edition, opts) {
   return (await getIndicatorAtEdition(ctx, def, country, edition, { ...opts, optional: true })).observations;
 }
+async function currentEditionFromLive(ctx, def, country, edition, opts) {
+  if (opts.strictSource || IMF_VINTAGE_FLOWS[edition] || def.datamapper?.[1] !== "WEO") return void 0;
+  let down = false;
+  const live = await indicatorFromDataMapper(ctx, def, country, opts).catch((e) => {
+    down = isTransientUpstreamError(e);
+    return void 0;
+  });
+  if (live && /edition metadata unavailable/.test(live.citation.dataset)) down = true;
+  if (down && edition === expectedWeoEdition(ctx.now ? ctx.now() : /* @__PURE__ */ new Date())) {
+    throw new ToolError(
+      `WEO ${edition} is the IMF's current edition. No dated archive of it could be read, and the IMF's live series for '${def.key}' did not answer or did not name its edition. Retry shortly.`,
+      { indicator: def.key, country: country.iso3, edition },
+      "upstream_unavailable"
+    );
+  }
+  if (!live || servedWeoEdition(live) !== edition) return void 0;
+  live.notes.push(
+    `WEO ${edition} is the IMF's current edition, and StatCite could not read a dated archive of it. This is the live series the IMF labels with that edition, rounded to one decimal place.`
+  );
+  return live;
+}
 async function getIndicatorAsOf(ctx, key, countryInput, asOfDate, opts = {}) {
   const def = getIndicatorDef(key);
   if (!def) {
@@ -3948,7 +4666,11 @@ async function getIndicatorAsOf(ctx, key, countryInput, asOfDate, opts = {}) {
   }
   const country = requireCountry(countryInput);
   const edition = expectedWeoEdition(asOfDate);
-  const result = await getIndicatorAtEdition(ctx, def, country, edition, opts);
+  const result = await getIndicatorAtEdition(ctx, def, country, edition, opts).catch(async (e) => {
+    const live = await currentEditionFromLive(ctx, def, country, edition, opts);
+    if (live) return live;
+    throw e;
+  });
   const isFmPrimary = key === "govt_revenue_gdp" || key === "govt_expenditure_gdp";
   const wbPrimary = Boolean(def.wb) && !DB_PRIMARY.has(key);
   const sourceInfo = {
@@ -3958,12 +4680,12 @@ async function getIndicatorAsOf(ctx, key, countryInput, asOfDate, opts = {}) {
     // DBnomics fallback, and hardcoding "(via DBnomics)" here misattributed
     // provenance whenever the IMF's own vintage dataflow served (observed live
     // 2026-08-10, contradicting the citation in the same response).
-    historical_source: result.series_id.startsWith("imf-sdmx/") ? `IMF WEO ${edition} dated edition (first-party, api.imf.org)` : `IMF WEO ${edition} dated edition (via DBnomics)`,
+    historical_source: result.series_id.startsWith("imf-sdmx/") ? `IMF WEO ${edition} dated edition (first-party, api.imf.org)` : result.series_id.startsWith("imf/") ? `IMF WEO ${edition} current edition (via the DataMapper API)` : `IMF WEO ${edition} dated edition (via DBnomics)`,
     source_changed_for_as_of: wbPrimary || isFmPrimary
   };
   const dateStr = asOfDate.toISOString().slice(0, 10);
   result.notes.push(
-    `Pinned to the WEO:${edition} vintage, resolved conservatively from ${dateStr} using the IMF's April/October publication calendar (month precision, this is historical IMF-vintage verification, not exact release-date resolution). The value reflects that edition and may differ from both earlier vintages and the currently published figure.`
+    `Pinned to the WEO:${edition} vintage, resolved conservatively from ${dateStr} using the IMF's April/October publication calendar (month precision, this is historical IMF-vintage verification, not exact release-date resolution). The value reflects that edition and may differ from ${result.series_id.startsWith("imf/") ? "earlier vintages." : "both earlier vintages and the currently published figure."}`
   );
   const month = asOfDate.getUTCMonth() + 1;
   if (month === 4 || month === 10) {
@@ -3989,6 +4711,16 @@ for (const d of INDICATORS) {
 }
 async function getSeries(ctx, seriesId, opts = {}) {
   return withLimitations(await getSeriesCore(ctx, seriesId, opts), limitationOpts(opts));
+}
+function assertSameCountry(input, seriesId, of, codeFor = (iso3) => iso3) {
+  if (!input || input.trim().toLowerCase() === of.name.toLowerCase()) return;
+  const asked = requireCountry(input);
+  if (codeFor(asked.iso3) === of.code) return;
+  throw new ToolError(
+    `'${seriesId}' is a series for ${of.name}, and this request names ${asked.name} as the country. Use the series id for ${asked.name}, or leave 'country' out.`,
+    { series_id: seriesId, series_country: of.code, country: asked.iso3 },
+    "invalid_parameter"
+  );
 }
 async function getSeriesCore(ctx, seriesId, opts = {}) {
   assertYearWindow(opts);
@@ -4069,13 +4801,16 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       );
     }
     const c = await fetchCaribstatSeries(id, { hostState: hostStateOf(ctx) });
+    assertSameCountry(opts.country, c.canonicalBase, { code: c.doc.country.iso3, name: c.doc.country.name });
     const freq = c.doc.frequency ?? inferFrequency(c.doc.periods);
     const resolvedId = c.defaultRow ? `${c.canonicalBase}#${c.defaultRow.selector}` : c.rowSelected ? `${c.canonicalBase}#${c.label}` : c.canonicalBase;
     const caribNotes = [];
     if (c.defaultRow) {
       const shown = c.defaultRow.rows.slice(0, 12);
       caribNotes.push(
-        (c.defaultRow.repeated ? `No row was named, so this is '${c.defaultRow.selector}', the most recent of the ${c.defaultRow.repeated} rows the source gives that label. ` : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) + `The table has ${c.defaultRow.rows.length} rows: ` + shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") + `. Add '#Row Label' to the series id to choose one.`
+        (c.defaultRow.repeated ? `No row was named, so this is '${c.defaultRow.selector}', the most recent of the ${c.defaultRow.repeated} rows the source gives that label. ` : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) + `The table has ${c.defaultRow.rows.length} rows: ` + shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") + // A raw '#' never leaves an HTTP client, so over REST that advice
+        // returned the first row again.
+        (ctx.surface === "rest" ? ". Add &row=<label> to the request to choose one." : ". Add '#Row Label' to the series id to choose one.")
       );
     }
     const notice = reviewNotice(await fetchBankReviews({ countIn: hostStateOf(ctx) }), {
@@ -4085,6 +4820,7 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       observations: c.observations
     });
     if (notice) caribNotes.push(notice);
+    if (c.unitNote) caribNotes.push(c.unitNote);
     const shaded = c.observations.filter((o) => isBankFutureNote(o.note)).map((o) => o.period);
     if (shaded.length) caribNotes.push(bankFutureNote(shaded.join(", ")));
     const citation = caribstatCitation(ctx, {
@@ -4136,7 +4872,19 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       );
     }
     const [, provider, dataset, ...rest] = parts;
-    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies });
+    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies }).catch((e) => {
+      if (!(e instanceof UpstreamError) || e.status !== 404 && e.status !== 400) throw e;
+      throw new ToolError(
+        `No DBnomics series found for '${quoteInput(parts.slice(1).join("/"), 120)}'. Check the provider, dataset and series codes, which are case-sensitive (browse at https://db.nomics.world).`,
+        { series_id: quoteInput(id, 200), unknown_indicator: true },
+        "unknown_indicator"
+      );
+    });
+    const isWeo = s.providerCode === "IMF" && s.datasetCode.startsWith("WEO:");
+    if (isWeo) {
+      const code = s.seriesCode.split(".")[0];
+      assertSameCountry(opts.country, `dbnomics/IMF/${s.datasetCode}/${s.seriesCode}`, { code, name: code }, (iso3) => weoCountryCode(iso3, "dbnomics"));
+    }
     const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
       providerName: s.providerName,
       providerCode: s.providerCode,
@@ -4147,6 +4895,9 @@ async function getSeriesCore(ctx, seriesId, opts = {}) {
       apiUrl: s.apiUrl
     });
     const notes = copyNotes("DBnomics", s.copiedAt);
+    if (opts.country && !isWeo) {
+      notes.push(`The country '${quoteInput(opts.country, 60)}' was not applied. A DBnomics id names its own economy, so check that this series is the one you want.`);
+    }
     const projNote = weoProjectionNote(s.datasetCode, s.observations);
     if (projNote) notes.push(projNote);
     const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -4203,6 +4954,8 @@ function isFixedGeographyDef(def) {
   return Boolean(def.sdmx && !def.sdmx.key.includes("{ISO2}"));
 }
 function countryNamedIn(query) {
+  const named = countryInText(query);
+  if (named) return named;
   const tokens = query.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((t) => t.length >= 3);
   for (let n = Math.min(4, tokens.length); n >= 1; n--) {
     for (let i = 0; i + n <= tokens.length; i++) {
@@ -4236,13 +4989,15 @@ async function searchIndicators(ctx, query, opts = {}) {
     };
   });
   if (CARIBSTAT_ENABLED) {
-    for (const hit of searchCaribstat(query, 4)) {
+    const hits = searchCaribstat(query, 4);
+    const topical = hits.filter((h) => h.topical);
+    for (const hit of topical.length ? topical : hits) {
       items.push({
         type: "caribstat_series",
         id: hit.id,
         title: `${hit.entry.provider}: ${hit.entry.title}${hit.iso3 ? `, ${hit.iso3}` : ""}`,
         description: `${hit.why}. Regional central bank data, not a registry indicator: values are on the publishing bank's own definitions.`,
-        usage: ctx.surface === "rest" ? `GET /v1/series?id=${hit.id}&row=${encodeURIComponent(hit.entry.sampleRow)} (or percent-encode the '#' row selector as %23)` : hit.entry.rowRequired ? `get_series(series_id="${hit.id}#${hit.entry.sampleRow}"). This table needs a row: ${hit.entry.rowRequired}` : `get_series(series_id="${hit.id}") \u2014 add '#Row Label' to pick a row, e.g. '#${hit.entry.sampleRow}'`
+        usage: ctx.surface === "rest" ? `GET /v1/series?id=${hit.id}&row=${encodeURIComponent(hit.entry.sampleRow)} (or percent-encode the '#' row selector as %23)` : hit.entry.rowRequired ? `get_series(series_id="${hit.id}#${hit.entry.sampleRow}"). This table needs a row: ${hit.entry.rowRequired}` : `get_series(series_id="${hit.id}#${hit.entry.sampleRow}"). Change the text after '#' to pick another row`
       });
     }
   }
@@ -4544,6 +5299,68 @@ async function countrySnapshot(ctx, countryInput) {
   };
 }
 
+// ../server/src/core/rate-decimal.ts
+function plainDecimal(n) {
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return void 0;
+  const s = String(n);
+  const m = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(s);
+  if (!m) return void 0;
+  if (m[3] === void 0) return s;
+  const digits = m[1] + (m[2] ?? "");
+  const point = m[1].length + Number(m[3]);
+  let out;
+  if (point <= 0) out = `0.${"0".repeat(-point)}${digits}`;
+  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
+  else out = `${digits.slice(0, point)}.${digits.slice(point)}`;
+  out = out.replace(/^0+(?=\d)/, "");
+  return out.includes(".") ? out.replace(/0+$/, "").replace(/\.$/, "") : out;
+}
+function fractionOf(n) {
+  const text = plainDecimal(n);
+  if (text === void 0) return void 0;
+  const [int, frac = ""] = text.split(".");
+  return { num: BigInt(int + frac), den: 10n ** BigInt(frac.length) };
+}
+function leadingExponent(num, den) {
+  const e = num.toString().length - den.toString().length;
+  const atLeast = (k) => k >= 0 ? num >= den * 10n ** BigInt(k) : num * 10n ** BigInt(-k) >= den;
+  return atLeast(e) ? e : e - 1;
+}
+function decimalFromFraction(num, den) {
+  if (num <= 0n || den <= 0n) return void 0;
+  const places = Math.max(8, 11 - leadingExponent(num, den));
+  const scaled = num * 10n ** BigInt(places);
+  let q = scaled / den;
+  const twiceRem = 2n * (scaled % den);
+  if (twiceRem > den || twiceRem === den && q % 2n === 1n) q += 1n;
+  const digits = q.toString().padStart(places + 1, "0");
+  const int = digits.slice(0, digits.length - places);
+  const frac = digits.slice(digits.length - places).replace(/0+$/, "");
+  return frac ? `${int}.${frac}` : int;
+}
+function bridgeDecimal(from, to) {
+  const parts = [from.usd, to.units, to.scale ?? 1, from.units, from.scale ?? 1, to.usd].map(fractionOf);
+  if (parts.some((p) => p === void 0)) return void 0;
+  const [a, b, bs, c, cs, d] = parts;
+  return decimalFromFraction(a.num * b.num * bs.num * c.den * cs.den * d.den, a.den * b.den * bs.den * c.num * cs.num * d.num);
+}
+function roundFigure(n, places) {
+  return n !== 0 && Math.abs(n) < 10 ** (5 - places) ? Number(n.toPrecision(8)) : Number(n.toFixed(places));
+}
+function methodFigure(n) {
+  const r = Number(n.toPrecision(10));
+  return plainDecimal(r) ?? String(r);
+}
+function averageDecimal(values, times = 1, over = 1) {
+  if (values.length === 0) return void 0;
+  const parts = [times, over, ...values].map(fractionOf);
+  if (parts.some((p) => p === void 0)) return void 0;
+  const [t, o, ...fr] = parts;
+  const den = fr.reduce((m, p) => p.den > m ? p.den : m, 1n);
+  const sum = fr.reduce((s, p) => s + p.num * (den / p.den), 0n);
+  return decimalFromFraction(sum * t.num * o.den, den * BigInt(values.length) * t.den * o.num);
+}
+
 // ../server/src/core/inflation.ts
 async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "USA") {
   if (!Number.isFinite(amount)) throw new ToolError("'amount' must be a number.");
@@ -4582,8 +5399,8 @@ async function inflationAdjust(ctx, amount, fromYear, toYear, countryInput = "US
     original_amount: amount,
     from_year: fromYear,
     to_year: toYear,
-    adjusted_amount: Number(adjusted.toFixed(6)),
-    factor: Number(factor.toFixed(6)),
+    adjusted_amount: roundFigure(adjusted, 6),
+    factor: roundFigure(factor, 6),
     country: { iso3: wb.countryIso3, name: wb.countryName },
     index_used: { series: "worldbank/FP.CPI.TOTL", from_value: from, to_value: to, base: "2010 = 100" },
     method: `adjusted = amount \xD7 CPI(${toYear}) / CPI(${fromYear}) = ${amount} \xD7 ${to} / ${from}`,
@@ -4844,61 +5661,6 @@ function pegDecision(currency, date, todayUtc) {
   };
 }
 
-// ../server/src/core/rate-decimal.ts
-function plainDecimal(n) {
-  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return void 0;
-  const s = String(n);
-  const m = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(s);
-  if (!m) return void 0;
-  if (m[3] === void 0) return s;
-  const digits = m[1] + (m[2] ?? "");
-  const point = m[1].length + Number(m[3]);
-  let out;
-  if (point <= 0) out = `0.${"0".repeat(-point)}${digits}`;
-  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
-  else out = `${digits.slice(0, point)}.${digits.slice(point)}`;
-  out = out.replace(/^0+(?=\d)/, "");
-  return out.includes(".") ? out.replace(/0+$/, "").replace(/\.$/, "") : out;
-}
-function fractionOf(n) {
-  const text = plainDecimal(n);
-  if (text === void 0) return void 0;
-  const [int, frac = ""] = text.split(".");
-  return { num: BigInt(int + frac), den: 10n ** BigInt(frac.length) };
-}
-function leadingExponent(num, den) {
-  const e = num.toString().length - den.toString().length;
-  const atLeast = (k) => k >= 0 ? num >= den * 10n ** BigInt(k) : num * 10n ** BigInt(-k) >= den;
-  return atLeast(e) ? e : e - 1;
-}
-function decimalFromFraction(num, den) {
-  if (num <= 0n || den <= 0n) return void 0;
-  const places = Math.max(8, 11 - leadingExponent(num, den));
-  const scaled = num * 10n ** BigInt(places);
-  let q = scaled / den;
-  const twiceRem = 2n * (scaled % den);
-  if (twiceRem > den || twiceRem === den && q % 2n === 1n) q += 1n;
-  const digits = q.toString().padStart(places + 1, "0");
-  const int = digits.slice(0, digits.length - places);
-  const frac = digits.slice(digits.length - places).replace(/0+$/, "");
-  return frac ? `${int}.${frac}` : int;
-}
-function bridgeDecimal(from, to) {
-  const parts = [from.usd, to.units, from.units, to.usd].map(fractionOf);
-  if (parts.some((p) => p === void 0)) return void 0;
-  const [a, b, c, d] = parts;
-  return decimalFromFraction(a.num * b.num * c.den * d.den, a.den * b.den * c.num * d.num);
-}
-function averageDecimal(values) {
-  if (values.length === 0) return void 0;
-  const parts = values.map(fractionOf);
-  if (parts.some((p) => p === void 0)) return void 0;
-  const fr = parts;
-  const den = fr.reduce((m, p) => p.den > m ? p.den : m, 1n);
-  const sum = fr.reduce((s, p) => s + p.num * (den / p.den), 0n);
-  return decimalFromFraction(sum, den * BigInt(values.length));
-}
-
 // ../server/src/core/fx.ts
 var CURRENCY_COUNTRY = {
   BBD: "BRB",
@@ -4951,6 +5713,7 @@ var CURRENCY_COUNTRY = {
   AOA: "AGO",
   CDF: "COD",
   GMD: "GMB",
+  SLE: "SLE",
   SLL: "SLE",
   LRD: "LBR",
   LKR: "LKA",
@@ -5034,7 +5797,60 @@ var CURRENCY_COUNTRY = {
   ISK: "ISL",
   USD: "USA"
 };
-async function wbUsdPerUnit(ctx, currency, year) {
+var WB_UNIT = {
+  SLL: { scale: 1e3, why: "The World Bank gives every year of this series in the new leone (SLE). 1 SLE is 1,000 SLL, so its figure is multiplied by 1,000." },
+  SYP: { through: 2025, ownYearsOnly: true, why: "World Bank figures for Syria are in the pound used before 1 January 2026. 100 of those pounds are 1 pound today." },
+  TMT: { through: 2008, why: "World Bank figures for Turkmenistan are in the old manat (TMM). The new manat (TMT) replaced it on 1 January 2009, at 5,000 TMM to 1 TMT." },
+  VES: { through: 2021, why: "World Bank figures for Venezuela are in older bolivares. Venezuela removed five zeros on 20 August 2018 and six more on 1 October 2021." },
+  ZMW: { through: 1971, why: "World Bank figures for Zambia up to 1971 are in the old kwacha (ZMK). 1,000 ZMK are 1 ZMW." },
+  LAK: { through: 1979, why: "World Bank figures for Laos up to 1979 are in earlier kips, which the present kip replaced in December 1979." },
+  BGN: { from: 2026, why: "World Bank figures for Bulgaria from 2026 are in euros." }
+};
+function unitRule(currency, year) {
+  const r = WB_UNIT[currency];
+  return r && year >= (r.from ?? 0) && year <= (r.through ?? 9999) ? r : void 0;
+}
+var FORMER_ECB = {
+  BGN: { first: "2000-07-19", last: "2025-12-31" },
+  RUB: { first: "1999-01-04", last: "2022-03-01" }
+};
+function wasEcb(currency, date) {
+  const f = FORMER_ECB[currency];
+  if (!f || !date) return false;
+  return date.length === 10 ? date >= f.first && date <= f.last : `${date}-01-10` >= f.first && `${date}-12-31` <= f.last;
+}
+var EURO_CONVERSION = {
+  // Read 2026-12-26. Article 1 inserts "= 1,95583 Bulgarian lev" in Regulation
+  // (EC) No 2866/98, and Article 2 puts it in force on 1 January 2026. The
+  // ECB's Bulgaria page gives the same rate, "BGN 1.95583 = EUR 1".
+  BGN: {
+    perEuro: 1.95583,
+    from: "2026-01-01",
+    law: "Council Regulation (EU) 2025/1409",
+    sourceUrl: "https://eur-lex.europa.eu/eli/reg/2025/1409/oj/eng",
+    sourceRead: "2026-12-26"
+  }
+};
+function euroConversion(currency, date) {
+  const e = EURO_CONVERSION[currency];
+  return e && (!date || (date.length === 4 ? `${date}-01-01` : date) >= e.from) ? e : void 0;
+}
+function euroConversionCitation(currency, e) {
+  return withExports({
+    source: "Council of the European Union",
+    dataset: "Fixed euro conversion rate",
+    series_id: `euro-conversion/${currency}`,
+    series_name: `${currency} fixed conversion rate, ${e.perEuro} per euro`,
+    source_url: e.sourceUrl,
+    license: "No dataset licence applies: a legal conversion rate is a published fact. Attribute the regulation",
+    attribution: `Source: ${e.law}`,
+    retrieved_at: e.sourceRead,
+    citation_text: `Council of the European Union, ${e.law}: 1 euro = ${e.perEuro} ${currency}, in force since ${e.from}. ${retrievedVia(e.sourceRead)} ${e.sourceUrl}`,
+    notices: [`StatCite read this source on ${e.sourceRead} and applies the rate as a fixed constant. It does not re-read the source on each request.`]
+  });
+}
+var euroConversionNote = (currency, e) => `The euro replaced ${currency} on ${e.from}. ${currency} is converted at the fixed rate of ${e.perEuro} per euro (${e.law}).`;
+async function wbRates(currency, undated) {
   const iso3 = CURRENCY_COUNTRY[currency];
   if (!iso3) {
     throw new ToolError(
@@ -5045,30 +5861,47 @@ async function wbUsdPerUnit(ctx, currency, year) {
   const wb = await fetchWbSeries(iso3, "PA.NUS.FCRF");
   const usable = wb.observations.filter((o) => o.value != null);
   if (usable.length === 0) throw new ToolError(`No official exchange-rate data for ${currency} (${iso3}).`);
-  let chosen = usable[usable.length - 1];
-  if (year) {
-    const hit = usable.find((o) => parseInt(o.period, 10) === year);
-    if (!hit) {
-      const min = usable[0].period;
-      const max = usable[usable.length - 1].period;
-      throw new ToolError(`Official annual rate for ${currency} covers ${min}\u2013${max}; no data for ${year}.`, {
-        currency,
-        available_range: [min, max]
-      });
-    }
-    chosen = hit;
+  const all = usable.map((o) => [parseInt(o.period, 10), o.value]);
+  const served = all.filter(([y]) => {
+    const rule = unitRule(currency, y);
+    return !rule || rule.scale !== void 0 || rule.ownYearsOnly && !undated;
+  });
+  if (served.length === 0) {
+    const [min, max] = [String(all[0][0]), String(all[all.length - 1][0])];
+    const rule = WB_UNIT[currency];
+    throw rule.ownYearsOnly ? new ToolError(
+      `No current rate for ${currency}. ${rule.why} The figures cover ${min}\u2013${max}. Pass one of those years as 'date' for a rate in the old unit.`,
+      { currency, redenominated: true, available_range: [min, max] }
+    ) : new ToolError(
+      `No usable rate for ${currency}. ${rule.why} StatCite has no source that gives a rate in ${currency}.`,
+      { currency, redenominated: true, no_published_data: true }
+    );
   }
-  const published = chosen.value;
-  if (!Number.isFinite(published) || published <= 0) {
-    throw new ToolError(`No usable rate for ${currency}: the World Bank figure for ${chosen.period} is ${published}.`, {
+  return { currency, wb, years: new Map(served) };
+}
+function wbUsdPerUnit(ctx, { currency, wb, years }, year) {
+  const rule = unitRule(currency, year);
+  const published = years.get(year);
+  if (published === void 0) {
+    const known = [...years.keys()];
+    const [min, max] = [String(known[0]), String(known[known.length - 1])];
+    throw new ToolError(`Official annual rate for ${currency} covers ${min}\u2013${max}; no data for ${year}.${rule ? ` ${rule.why}` : ""}`, {
       currency,
-      period: chosen.period
+      available_range: [min, max]
+    });
+  }
+  if (!Number.isFinite(published) || published <= 0) {
+    throw new ToolError(`No usable rate for ${currency}: the World Bank figure for ${year} is ${published}.`, {
+      currency,
+      period: String(year)
     });
   }
   return {
-    usdPerUnit: 1 / chosen.value,
-    lcuPerUsd: chosen.value,
-    period: chosen.period,
+    usdPerUnit: 1 / (published * (rule?.scale ?? 1)),
+    lcuPerUsd: published,
+    ...rule?.scale === void 0 ? {} : { scale: rule.scale },
+    ...rule ? { note: rule.why } : {},
+    period: String(year),
     citation: worldBankCitation(ctx, {
       indicatorId: wb.indicatorId,
       indicatorName: `${wb.indicatorName}, ${wb.countryName}`,
@@ -5078,9 +5911,19 @@ async function wbUsdPerUnit(ctx, currency, year) {
     })
   };
 }
+async function ecbYear(base, quote, year, inProgress, former) {
+  const r = await getEcbAnnualAverage(base, quote, year, inProgress).catch((e) => {
+    if (!inProgress && e instanceof UpstreamError && e.status === 404) return void 0;
+    throw e;
+  });
+  if (!r) return void 0;
+  const partYear = !inProgress && (r.firstDate > `${year}-01-10` || r.lastDate < `${year}-12-20`);
+  return partYear && former ? void 0 : { ...r, partYear };
+}
 function earlierRateNote(requested, served, todayUtc) {
   return requested === todayUtc ? `Requested ${requested}, which is today. The latest published ECB reference rate is ${served}. The ECB publishes on working days, in the afternoon in Frankfurt.` : `Requested ${requested}; nearest ECB working day is ${served} (weekends/holidays have no reference rate).`;
 }
+var methodAmount = (n) => n === 0 || Math.abs(n) >= 1 ? n.toFixed(4) : methodFigure(n);
 async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
   if (!Number.isFinite(amount)) throw new ToolError("'amount' must be a number.");
   const from = fromRaw.trim().toUpperCase();
@@ -5106,7 +5949,7 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
       converted_amount: amount,
       rate: 1,
       rate_decimal: "1",
-      rate_date: date ?? "n/a",
+      rate_date: date || "n/a",
       method: "identical currencies",
       precision: "daily",
       citations: [],
@@ -5127,49 +5970,86 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
     "out_of_range"
   );
   const unlessFuture = (e) => isFuture && isTransientUpstreamError(e) ? futureDateError() : e;
+  const fromEuro = euroConversion(from, date);
+  const toEuro = euroConversion(to, date);
+  const fromScale = fromEuro?.perEuro ?? 1;
+  const toScale = toEuro?.perEuro ?? 1;
+  const ecbFrom = fromEuro ? "EUR" : from;
+  const ecbTo = toEuro ? "EUR" : to;
+  const euroCitations = [
+    ...fromEuro ? [euroConversionCitation(from, fromEuro)] : [],
+    ...toEuro ? [euroConversionCitation(to, toEuro)] : []
+  ];
+  const euroNotes = [
+    ...fromEuro ? [euroConversionNote(from, fromEuro)] : [],
+    ...toEuro ? [euroConversionNote(to, toEuro)] : []
+  ];
+  if (ecbFrom === ecbTo) {
+    if (isFuture) throw futureDateError();
+    const rate2 = toScale / fromScale;
+    return {
+      amount,
+      from,
+      to,
+      converted_amount: roundFigure(amount * rate2, 6),
+      rate: roundFigure(rate2, 8),
+      rate_decimal: bridgeDecimal({ usd: 1, units: 1, scale: fromScale }, { usd: 1, units: 1, scale: toScale }),
+      rate_date: date || todayUtc,
+      method: `Fixed euro conversion rate: ${amount} ${from} ${fromEuro ? "\xF7" : "\xD7"} ${fromEuro ? fromScale : toScale} = ${methodAmount(amount * rate2)} ${to}`,
+      precision: "fixed_peg",
+      citations: euroCitations,
+      notes: [...euroNotes, "This conversion is exact. No market, reference or averaged rate is involved."]
+    };
+  }
   const ecbSet = exactSide(from, fromPeg) && exactSide(to, toPeg) ? /* @__PURE__ */ new Set() : new Set(Object.keys(await listEcbCurrencies().catch((e) => {
     throw unlessFuture(e);
   })));
+  for (const c of [from, to]) if (euroConversion(c, date) || wasEcb(c, date)) ecbSet.add(c);
   const bothEcb = ecbSet.has(from) && ecbSet.has(to) && !fromPeg?.applies && !toPeg?.applies;
   const needsEcb = bothEcb || [from, to].some((c, i) => c !== "USD" && ecbSet.has(c) && !(i === 0 ? fromPeg : toPeg)?.applies);
   if (isFuture && needsEcb && (dayDate || bothEcb)) throw futureDateError();
-  if (bothEcb && yearOnly && yearOnly >= 1999) {
-    const partial = yearOnly === thisYear;
-    const r = await getEcbAnnualAverage(from, to, yearOnly, partial);
-    const rateDecimal2 = averageDecimal(r.values);
+  const partial = yearOnly === thisYear;
+  const r = bothEcb && yearOnly && yearOnly >= 1999 ? await ecbYear(ecbFrom, ecbTo, yearOnly, partial, wasEcb(from, date) || wasEcb(to, date)) : void 0;
+  if (r) {
+    const { partYear } = r;
+    const rateDecimal2 = averageDecimal(r.values, toScale, fromScale);
+    const rate2 = r.average * toScale / fromScale;
+    const span = `${r.firstDate} to ${r.lastDate}`;
     return {
       amount,
       from,
       to,
-      converted_amount: Number((amount * r.average).toFixed(6)),
-      rate: Number(r.average.toFixed(8)),
+      converted_amount: roundFigure(amount * rate2, 6),
+      rate: roundFigure(rate2, 8),
       ...rateDecimal2 === void 0 ? {} : { rate_decimal: rateDecimal2 },
       rate_date: String(yearOnly),
-      method: `${partial ? "Year-to-date average" : "Annual average"} of ECB daily reference rates for ${yearOnly} (${r.days} trading days${partial ? `, ${r.firstDate} to ${r.lastDate}` : ""}): ${amount} ${from} \xD7 ${r.average.toFixed(6)} = ${(amount * r.average).toFixed(4)} ${to}`,
+      method: `${partial ? "Year-to-date average" : partYear ? "Part-year average" : "Annual average"} of ECB daily reference rates for ${yearOnly} (${r.days} trading days${partial || partYear ? `, ${span}` : ""}): ${amount} ${from}${fromEuro ? ` \xF7 ${fromScale}` : ""} \xD7 ${methodFigure(r.average)}${toEuro ? ` \xD7 ${toScale}` : ""} = ${methodAmount(amount * rate2)} ${to}`,
       precision: "annual_average",
-      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: partial ? `${yearOnly} (average of ${r.firstDate} to ${r.lastDate})` : `${yearOnly} (annual average)`, apiUrl: r.apiUrl })],
-      notes: partial ? [`${yearOnly} is not complete. This is the average of the ${r.days} trading days from ${r.firstDate} to ${r.lastDate}, and it will change until the year ends. Describe it as a year-to-date average.`] : []
+      citations: [ecbFxCitation(ctx, { base: ecbFrom, quote: ecbTo, rateDate: partial || partYear ? `${yearOnly} (average of ${span})` : `${yearOnly} (annual average)`, apiUrl: r.apiUrl }), ...euroCitations],
+      notes: [...partial ? [`${yearOnly} is not complete. This is the average of the ${r.days} trading days from ${r.firstDate} to ${r.lastDate}, and it will change until the year ends. Describe it as a year-to-date average.`] : partYear ? [`For ${yearOnly} the ECB published this pair only from ${r.firstDate} to ${r.lastDate}. This is the average of those ${r.days} trading days, not of the whole year. Describe it as a part-year average.`] : [], ...euroNotes]
     };
   }
   if (bothEcb && !yearOnly) {
-    const r = await getEcbRates(from, [to], dayDate, todayUtc);
-    const rate2 = r.rates[to];
-    if (typeof rate2 !== "number" || !Number.isFinite(rate2)) throw new ToolError(`ECB rate ${from}\u2192${to} unavailable.`, { from, to });
+    const r2 = await getEcbRates(ecbFrom, [ecbTo], dayDate, todayUtc);
+    const published2 = r2.rates[ecbTo];
+    if (typeof published2 !== "number" || !Number.isFinite(published2)) throw new ToolError(`ECB rate ${from}\u2192${to} unavailable.`, { from, to });
     const notes2 = [];
-    if (dayDate && r.date !== dayDate) notes2.push(earlierRateNote(dayDate, r.date, todayUtc));
-    const rateDecimal2 = plainDecimal(rate2);
+    if (dayDate && r2.date !== dayDate) notes2.push(earlierRateNote(dayDate, r2.date, todayUtc));
+    const scaled = fromEuro !== void 0 || toEuro !== void 0;
+    const rate2 = scaled ? published2 * toScale / fromScale : published2;
+    const rateDecimal2 = scaled ? bridgeDecimal({ usd: published2, units: 1, scale: fromScale }, { usd: 1, units: 1, scale: toScale }) : plainDecimal(published2);
     return {
       amount,
       from,
       to,
-      converted_amount: Number((amount * rate2).toFixed(6)),
-      rate: rate2,
+      converted_amount: roundFigure(amount * rate2, 6),
+      rate: scaled ? roundFigure(rate2, 8) : rate2,
       ...rateDecimal2 === void 0 ? {} : { rate_decimal: rateDecimal2 },
-      rate_date: r.date,
-      method: `ECB euro reference rates (cross-rate via EUR where needed): ${amount} ${from} \xD7 ${rate2} = ${(amount * rate2).toFixed(4)} ${to}`,
+      rate_date: r2.date,
+      method: `ECB euro reference rates (cross-rate via EUR where needed): ${amount} ${from}${fromEuro ? ` \xF7 ${fromScale}` : ""} \xD7 ${published2}${toEuro ? ` \xD7 ${toScale}` : ""} = ${methodAmount(amount * rate2)} ${to}`,
       precision: "daily",
-      citations: [ecbFxCitation(ctx, { base: from, quote: to, rateDate: r.date, apiUrl: r.apiUrl })],
-      notes: notes2
+      citations: [ecbFxCitation(ctx, { base: ecbFrom, quote: ecbTo, rateDate: r2.date, apiUrl: r2.apiUrl }), ...euroCitations],
+      notes: [...notes2, ...euroNotes]
     };
   }
   const notes = [];
@@ -5177,7 +6057,31 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
   let rateDate = "";
   const legs = [];
   const kinds = [];
-  const wbYear = yearOnly ?? (dayDate ? parseInt(dayDate.slice(0, 4), 10) : void 0);
+  let annualYear = yearOnly;
+  const loaded = /* @__PURE__ */ new Map();
+  const ratesFor = async (cur) => {
+    const r2 = loaded.get(cur) ?? await wbRates(cur, !date);
+    loaded.set(cur, r2);
+    return r2;
+  };
+  const published = [from, to].filter((c, i) => !exactSide(c, i === 0 ? fromPeg : toPeg));
+  if (!date && published.some((c) => !ecbSet.has(c))) {
+    const sides = [];
+    for (const c of published) {
+      const years = [...(await ratesFor(c)).years.keys()];
+      if (euroConversion(c, String(thisYear - 1))) {
+        years.push(...[...(await ratesFor("EUR")).years.keys()].filter((y) => euroConversion(c, String(y))));
+      }
+      sides.push({ currency: c, years });
+    }
+    const shared = sides[0].years.filter((y) => sides.every((s) => s.years.includes(y)));
+    if (shared.length === 0) {
+      const spans = sides.map((s) => `${s.currency} ${s.years[0]}\u2013${s.years[s.years.length - 1]}`);
+      throw new ToolError(`No rate for ${from}\u2192${to}: the official annual rates share no year (${spans.join(", ")}), so the two sides cannot be put on one date.`, { from, to, no_published_data: true });
+    }
+    annualYear = shared[shared.length - 1];
+  }
+  const wbYear = annualYear ?? parseInt((dayDate ?? todayUtc).slice(0, 4), 10);
   async function usdLeg(cur, decision) {
     if (cur === "USD") {
       legs.push({ currency: "USD", kind: "identity", usd_per_unit: 1, period: null, source: "identity (USD bridge base)" });
@@ -5202,22 +6106,30 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
       return { usd: p.usd, units: p.lcu, text: `${p.usd}/${p.lcu}`, figures: { usd: p.usd, units: p.lcu } };
     }
     if (decision && !decision.applies) notes.push(decision.reason);
-    if (ecbSet.has(cur) && !yearOnly) {
-      const r = await getEcbRates(cur, ["USD"], dayDate, todayUtc);
-      const usdRate = r.rates?.USD;
+    const euro = euroConversion(cur, annualYear === void 0 ? date : String(annualYear));
+    const source = euro ? "EUR" : cur;
+    const scale = euro?.perEuro ?? 1;
+    const viaEuro = euro ? `, over the fixed rate of ${scale} ${cur} per euro` : "";
+    if (euro) {
+      citations.push(euroConversionCitation(cur, euro));
+      notes.push(euroConversionNote(cur, euro));
+    }
+    if (ecbSet.has(cur) && annualYear === void 0) {
+      const r2 = await getEcbRates(source, ["USD"], dayDate, todayUtc);
+      const usdRate = r2.rates?.USD;
       if (typeof usdRate !== "number" || !Number.isFinite(usdRate)) {
-        throw new ToolError(`ECB rate ${cur}\u2192USD unavailable${r.date ? ` for ${r.date}` : ""}, so the USD bridge cannot be built.`, r.date ? { currency: cur, date: r.date } : { currency: cur });
+        throw new ToolError(`ECB rate ${source}\u2192USD unavailable${r2.date ? ` for ${r2.date}` : ""}, so the USD bridge cannot be built.`, r2.date ? { currency: cur, date: r2.date } : { currency: cur });
       }
-      citations.push(ecbFxCitation(ctx, { base: cur, quote: "USD", rateDate: r.date, apiUrl: r.apiUrl }));
-      rateDate = rateDate || r.date;
-      if (dayDate && r.date !== dayDate) notes.push(earlierRateNote(dayDate, r.date, todayUtc));
-      legs.push({ currency: cur, kind: "ecb", usd_per_unit: r.rates.USD, period: r.date, source: "ECB daily reference rate" });
+      citations.push(ecbFxCitation(ctx, { base: source, quote: "USD", rateDate: r2.date, apiUrl: r2.apiUrl }));
+      rateDate = rateDate || r2.date;
+      if (dayDate && r2.date !== dayDate) notes.push(earlierRateNote(dayDate, r2.date, todayUtc));
+      legs.push({ currency: cur, kind: "ecb", usd_per_unit: usdRate / scale, period: r2.date, source: `ECB daily reference rate${viaEuro}` });
       kinds.push("ecb");
-      return { usd: r.rates.USD, units: 1, text: r.rates.USD.toFixed(6), figures: { usd: r.rates.USD, units: 1 } };
+      return { usd: usdRate, units: scale, text: methodFigure(usdRate / scale), figures: { usd: usdRate, units: 1, scale } };
     }
     let wb;
     try {
-      wb = await wbUsdPerUnit(ctx, cur, wbYear);
+      wb = wbUsdPerUnit(ctx, await ratesFor(source), wbYear);
     } catch (e) {
       if (decision && !decision.applies && decision.why === "future" && e instanceof ToolError) {
         const wrapped = new ToolError(
@@ -5225,6 +6137,11 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
           { ...e.details, peg_not_applied: { currency: cur, parity: decision.peg.parityAsPublished, authority: decision.peg.authority, why: "future" } },
           e.code
         );
+        wrapped.cause = e;
+        throw wrapped;
+      }
+      if (euro && e instanceof ToolError) {
+        const wrapped = new ToolError(`${euroConversionNote(cur, euro)} ${e.message}`, { ...e.details, currency: cur }, e.code);
         wrapped.cause = e;
         throw wrapped;
       }
@@ -5236,10 +6153,11 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
         `Requested ${dayDate}; daily precision is unavailable for ${cur}. Used the ${wb.period} annual-average official rate (World Bank PA.NUS.FCRF).`
       );
     }
+    if (wb.note) notes.push(wb.note);
     rateDate = rateDate || wb.period;
-    legs.push({ currency: cur, kind: "wb", usd_per_unit: wb.usdPerUnit, period: wb.period, source: "World Bank PA.NUS.FCRF annual average" });
+    legs.push({ currency: cur, kind: "wb", usd_per_unit: wb.usdPerUnit / scale, period: wb.period, source: `World Bank PA.NUS.FCRF annual average${wb.scale ? `, multiplied by ${wb.scale}` : ""}${viaEuro}` });
     kinds.push("wb");
-    return { usd: wb.usdPerUnit, units: 1, text: wb.usdPerUnit.toFixed(6), figures: { usd: 1, units: wb.lcuPerUsd } };
+    return { usd: wb.usdPerUnit, units: scale, text: methodFigure(wb.usdPerUnit / scale), figures: { usd: 1, units: wb.lcuPerUsd, scale: wb.scale ?? scale } };
   }
   const f = await usdLeg(from, fromPeg);
   const t = await usdLeg(to, toPeg);
@@ -5260,8 +6178,11 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
     );
   } else if (hasWb && !dayDate) {
     notes.push(
-      "One or both currencies are outside the ECB daily set and have no legal US dollar peg on record here, so the conversion bridges through USD using the latest annual-average official rate(s) from the World Bank."
+      `One or both currencies are outside the ECB daily set and have no legal US dollar peg on record here, so the conversion bridges through USD using the latest annual-average official rate(s) from the World Bank, for ${wbYear}.${published.length > 1 ? ` Both sides are ${wbYear} figures, the latest year they share.` : ""}`
     );
+    if (`${wbYear}-07-01` < `${thisYear - 2}${todayUtc.slice(4)}`) {
+      notes.push(`That rate is more than two years old. Treat the result as a ${wbYear} rate, not a current one.`);
+    }
   }
   if (precision === "mixed") {
     notes.push(
@@ -5278,20 +6199,20 @@ async function fxConvert(ctx, amount, fromRaw, toRaw, date) {
     const stalest = dated.reduce((a, b) => a.period <= b.period ? a : b);
     rateDate = stalest.period;
     notes.push(
-      `Leg periods differ: ${dated.map((l) => `${l.currency} ${l.period}`).join(", ")}. A cross rate is only as current as its stalest leg, so rate_date is ${stalest.period}: ${stalest.currency} has no official rate published after ${stalest.period.slice(0, 4)}. Treat the result as a ${stalest.period.slice(0, 4)} rate, not a current one.`
+      `Leg periods differ: ${dated.map((l) => `${l.currency} ${l.period}`).join(", ")}. A cross rate is only as current as its stalest leg, so rate_date is ${stalest.period}.`
     );
   }
   return {
     amount,
     from,
     to,
-    converted_amount: Number((amount * rate).toFixed(6)),
-    rate: Number(rate.toFixed(8)),
+    converted_amount: roundFigure(amount * rate, 6),
+    rate: roundFigure(rate, 8),
     ...rateDecimal === void 0 ? {} : { rate_decimal: rateDecimal },
     // With no ECB or World Bank leg there is no publication date. A requested
     // date dates the result, and with none the pegs are in force as of today.
     rate_date: rateDate || (yearOnly ? String(yearOnly) : dayDate ?? todayUtc),
-    method: hasPeg ? `USD bridge: 1 ${from} = ${f.text} USD${fromPeg?.applies ? ` (legal peg, ${fromPeg.peg.parityAsPublished})` : ""}; 1 ${to} = ${t.text} USD${toPeg?.applies ? ` (legal peg, ${toPeg.peg.parityAsPublished})` : ""}; rate = (${f.text}) / (${t.text}) = ${Number(rate.toFixed(8))}` : `USD bridge: 1 ${from} = ${fromUsd.toFixed(6)} USD; 1 ${to} = ${toUsd.toFixed(6)} USD; rate = ${fromUsd.toFixed(6)}/${toUsd.toFixed(6)}`,
+    method: hasPeg ? `USD bridge: 1 ${from} = ${f.text} USD${fromPeg?.applies ? ` (legal peg, ${fromPeg.peg.parityAsPublished})` : ""}; 1 ${to} = ${t.text} USD${toPeg?.applies ? ` (legal peg, ${toPeg.peg.parityAsPublished})` : ""}; rate = (${f.text}) / (${t.text}) = ${methodFigure(roundFigure(rate, 8))}` : `USD bridge: 1 ${from} = ${methodFigure(fromUsd)} USD; 1 ${to} = ${methodFigure(toUsd)} USD; rate = ${methodFigure(fromUsd)}/${methodFigure(toUsd)} = ${methodFigure(roundFigure(rate, 8))}`,
     precision,
     citations,
     notes,
@@ -5330,6 +6251,13 @@ function isPercentKind(indicatorKey) {
   const def = getIndicatorDef(indicatorKey);
   return def ? def.kind === "percent" : false;
 }
+function isPercentSeries(s) {
+  const cbb = /^caribstat\/CBB\/([^/]+)\/[^#]*#?(.*)$/i.exec(s.series_id);
+  if (cbb && s.unit) return /%|percent/i.test(s.unit);
+  if (cbb?.[1] === "interest-rates") return true;
+  if (cbb?.[1] === "inflation-and-retail-price-index" && /inflation|point to point|moving average/i.test(cbb[2])) return true;
+  return /%|percent|pcent/i.test([s.unit, s.series_id, s.name].filter(Boolean).join(" "));
+}
 async function verifyStat(ctx, p, on = {}) {
   const seen = { ...on };
   const r = await verifyStatCore(ctx, p, seen);
@@ -5342,8 +6270,11 @@ async function verifyStat(ctx, p, on = {}) {
 }
 async function verifyStatCore(ctx, p, seen) {
   if (!Number.isFinite(p.claimed_value)) throw new ToolError("'claimed_value' must be a number.");
+  for (const name of ["tolerance_abs", "tolerance_pct"]) {
+    if (p[name] != null && !(p[name] >= 0)) throw new ToolError(`'${name}' must be 0 or more.`, { [name]: p[name] }, "invalid_parameter");
+  }
   const period = normalizePeriod(p.period);
-  if (!/^\d{4}(-Q[1-4]|[QM-]?\d{0,2})?$/i.test(period)) {
+  if (!/^\d{4}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/.test(period)) {
     throw new ToolError("'period' should be a year like '2024' (or a period label matching the series, e.g. '2024-05' or '2024-Q1').", {
       period: p.period
     });
@@ -5360,7 +6291,8 @@ async function verifyStatCore(ctx, p, seen) {
     );
   }
   let asOfResolved;
-  const needs = (o) => findPeriod(o, period, year) !== void 0 || period.length === 4 && o.some((x) => x.period.length > 4 && x.period.startsWith(period) && x.value != null);
+  const monthsOnly = Boolean(getIndicatorDef(p.indicator)?.sdmx);
+  const needs = (o) => findPeriod(o, period, year) !== void 0 || period.length === 4 && o.some((x) => x.period.length > 4 && (monthsOnly || x.period.startsWith(period)) && x.value != null);
   const resolveSeries = async () => p.as_of ? await (async () => {
     const asOfDate = parseAsOfDate(p.as_of);
     const { result: r, edition, sourceInfo } = await getIndicatorAsOf(ctx, p.indicator, p.country ?? "", asOfDate, {
@@ -5376,7 +6308,7 @@ async function verifyStatCore(ctx, p, seen) {
       source_changed_for_as_of: sourceInfo.source_changed_for_as_of
     };
     return r;
-  })() : isRegistry ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs }) : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source, needs });
+  })() : isRegistry ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs, period }) : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source, needs });
   let result;
   try {
     result = await resolveSeries();
@@ -5386,6 +6318,30 @@ async function verifyStatCore(ctx, p, seen) {
     if (p.as_of || !(e instanceof ToolError) || details?.no_published_data !== true || related.length === 0) throw e;
     return await verifyAgainstRelated(ctx, p, e, related, details, period, year);
   }
+  let sourceSentence = "";
+  let sourceUnavailable = false;
+  if (isRegistry && !p.as_of && !p.strict_source && period.length === 4 && year >= WEO_FIRST_YEAR && result.series_id.startsWith("worldbank/") && !needs(result.observations)) {
+    const def = getIndicatorDef(p.indicator);
+    if (def.datamapper && wbIsPrimarySource(def)) {
+      try {
+        const imf = await indicatorFromDataMapper(ctx, def, requireCountry(p.country), {});
+        if (needs(imf.observations)) {
+          imf.fallback_used = true;
+          imf.fallback_reason = "definitive";
+          imf.notes.push(
+            `World Bank WDI does not have this indicator/country/period, so it is served from IMF DataMapper API instead. (${result.series_id} has no figure for ${period}.) The two sources can differ for the same year.`
+          );
+          result = imf;
+          sourceSentence = ` The World Bank has no figure for ${period}, so this is judged against the IMF's.`;
+        } else {
+          sourceSentence = ` The IMF's ${imf.series_id} has none either.`;
+        }
+      } catch (e) {
+        sourceUnavailable = !(e instanceof ToolError);
+        sourceSentence = !sourceUnavailable ? ` The IMF's imf/${def.datamapper[0]} has none either.` : " The IMF publishes this indicator too but did not answer this request, so it may hold a figure. Retry shortly.";
+      }
+    }
+  }
   seen.stored = result.stored_copy;
   seen.answered?.();
   const obs = result.observations;
@@ -5393,14 +6349,15 @@ async function verifyStatCore(ctx, p, seen) {
   const diagnostics = [];
   const notes = [...result.notes];
   notes.push(
-    asOfResolved ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.` : result.stored_copy ? "Macro data is revised: the official value is the figure the source published when the stored copy was read, and it may differ from the current figure and from what was published at the time of the claim." : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim."
+    asOfResolved && result.series_id.startsWith("imf/") ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which is the one the IMF serves today. It may differ from earlier vintages, and later editions may revise it.` : asOfResolved ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.` : result.stored_copy ? "Macro data is revised: the official value is the figure the source published when the stored copy was read, and it may differ from the current figure and from what was published at the time of the claim." : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim."
   );
-  const percentKind = isRegistry ? isPercentKind(p.indicator) : /%|percent|pcent/i.test([result.unit, result.series_id, result.name].filter(Boolean).join(" "));
+  const percentKind = isRegistry ? isPercentKind(p.indicator) : isPercentSeries(result);
   const imfHeuristicSeries = /^imf\//.test(result.series_id) || /^imf-sdmx\/WEO_/.test(result.series_id) || /^dbnomics\/IMF\/(WEO|FM):/i.test(result.series_id);
   const statusMethod = imfHeuristicSeries ? "horizon_heuristic" : "as_published";
   if (!matched) {
     const near = obs.filter((o) => Math.abs(parseInt(o.period.slice(0, 4), 10) - year) <= 2 && o.value != null).slice(-6);
     const range = obs.length ? `${obs[0].period}\u2013${obs[obs.length - 1].period}` : "none";
+    const extent = monthsOnly && obs.length > 0 && obs.length <= SDMX_RECENT ? `The latest value is for ${obs[obs.length - 1].period}.` : `Available range: ${range}.`;
     const freqHint = obs.some((o) => o.period.length > 4) && period.length === 4 ? ` This series is higher-frequency, specify the period as ${obs.some((o) => /Q/i.test(o.period)) ? "YYYY-Qn" : "YYYY-MM"}.` : "";
     return {
       verdict: "cannot_verify",
@@ -5412,13 +6369,14 @@ async function verifyStatCore(ctx, p, seen) {
       period,
       difference: null,
       relative_difference_pct: null,
-      explanation: `No official observation for ${period} in ${result.series_id}${result.country ? ` (${result.country.name})` : ""}. Available range: ${range}.` + (near.length ? ` Nearby values: ${near.map((o) => `${o.period}: ${fmt(o.value)}`).join(", ")}.` : "") + freqHint,
+      explanation: `No official observation for ${period} in ${result.series_id}${result.country ? ` (${result.country.name})` : ""}. ${extent}` + (near.length ? ` Nearby values: ${near.map((o) => `${o.period}: ${fmt(o.value)}`).join(", ")}.` : "") + sourceSentence + freqHint,
       diagnostics,
       series: { id: result.series_id, name: result.name, unit: result.unit ?? void 0 },
       country: result.country,
       citation: result.citation,
       notes,
       ...result.fallback_used ? { fallback_used: true } : {},
+      ...sourceUnavailable ? { source_unavailable: true } : {},
       ...asOfResolved ? { as_of: asOfResolved } : {}
     };
   }
@@ -5429,14 +6387,18 @@ async function verifyStatCore(ctx, p, seen) {
   const observationStatus = bankFuture ? "projection" : imfHeuristicSeries ? isProjection ? "projection" : "estimate_or_actual" : registryDef?.modeled ? "modeled_estimate" : isRegistry || result.series_id.startsWith("worldbank/") ? "actual" : "unknown";
   const diff = p.claimed_value - official;
   const relPct = official !== 0 ? diff / Math.abs(official) * 100 : null;
+  const { verdict, why } = judge(p.claimed_value, official, percentKind, p);
   const ratio = official !== 0 ? p.claimed_value / official : null;
   diagnostics.push(...scaleDiagnostics(p.claimed_value, official));
-  if (ratio != null && ratio < 0 && within(-ratio, 1, 0.02)) {
+  if (!percentKind && verdict === "mismatch" && ratio != null && ratio > 0 && (decimalsOf(p.claimed_value) ?? 0) >= 1 && roundsTo(official, p.claimed_value)) {
+    diagnostics.push("The official figure rounds to this at the precision given. Quote more decimals.");
+  }
+  if (ratio != null && ratio < 0 && (within(-ratio, 1, 0.02) || within(-ratio, 1, 0.05) && roundsTo(official, p.claimed_value))) {
     diagnostics.push(
       "The claimed value is approximately the official figure with the opposite sign, possibly a sign-convention mix-up (e.g. a fiscal deficit quoted as positive where the source reports net lending as negative)."
     );
   }
-  for (const offset of [-2, -1, 1, 2]) {
+  for (const offset of verdict === "match" ? [] : [-2, -1, 1, 2]) {
     const v = obs.find((o) => o.period === String(year + offset))?.value;
     if (v != null && Math.abs(p.claimed_value - v) < Math.abs(p.claimed_value - official) && judge(p.claimed_value, v, percentKind, p).verdict === "match") {
       diagnostics.push(`The claimed value matches the ${year + offset} figure (${fmt(v)}), the year may be misattributed.`);
@@ -5465,7 +6427,6 @@ async function verifyStatCore(ctx, p, seen) {
       ...asOfResolved ? { as_of: asOfResolved } : {}
     };
   }
-  const { verdict, why } = judge(p.claimed_value, official, percentKind, p);
   let revisionCheck;
   if (verdict === "mismatch" && isRegistry && !p.as_of && !p.strict_source) {
     const def = getIndicatorDef(p.indicator);
@@ -5483,7 +6444,7 @@ async function verifyStatCore(ctx, p, seen) {
         const prevObs = prev.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
         const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
-        const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
+        const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict === "match";
         revisionCheck = {
           status: "checked",
           previous_edition: `WEO ${prevEdition}`,
@@ -5521,7 +6482,7 @@ async function verifyStatCore(ctx, p, seen) {
     period,
     difference: Number(diff.toFixed(6)),
     relative_difference_pct: relPct == null ? null : Number(relPct.toFixed(3)),
-    explanation: explanation + yearSentence,
+    explanation: explanation + yearSentence + sourceSentence,
     diagnostics,
     series: { id: result.series_id, name: result.name, unit: result.unit ?? void 0 },
     country: result.country,
@@ -5538,6 +6499,13 @@ function decimalsOf(x) {
   const dot = s.indexOf(".");
   return dot < 0 ? 0 : s.length - dot - 1;
 }
+function roundsTo(v, claimed) {
+  const d = decimalsOf(claimed);
+  if (d == null || d > 12) return false;
+  const m = 10 ** d;
+  const r = Math.round((Math.abs(v) + 1e-12) * m) / m;
+  return Math.abs(r - Math.abs(claimed)) <= Math.abs(claimed) * 1e-9;
+}
 function sigDigitsOf(x) {
   const s = String(Math.abs(x)).replace(/e.*$/i, "").replace(".", "").replace(/^0+/, "");
   return s.length;
@@ -5547,13 +6515,7 @@ function scaleDiagnostics(claimed, official) {
   if (official === 0) return out;
   const ratio = claimed / official;
   if (!(ratio > 0)) return out;
-  const d = decimalsOf(claimed);
-  const roundsTo = (v) => {
-    if (d == null || d > 12 || sigDigitsOf(claimed) < 2) return false;
-    const m = 10 ** d;
-    const r = Math.round((Math.abs(v) + 1e-12) * m) / m;
-    return Math.abs(r - Math.abs(claimed)) <= Math.abs(claimed) * 1e-9;
-  };
+  const rescaled = (v) => sigDigitsOf(claimed) >= 2 && roundsTo(v, claimed);
   for (const [factor, label] of [
     [100, "a percent-vs-decimal mix-up (e.g. 0.05 vs 5%)"],
     [1e3, "a thousands scaling difference"],
@@ -5561,8 +6523,9 @@ function scaleDiagnostics(claimed, official) {
     [1e9, "a billions scaling difference"],
     [1e12, "a trillions scaling difference"]
   ]) {
-    const larger = within(ratio, factor, 0.02) || roundsTo(official * factor);
-    const smaller = within(ratio, 1 / factor, 0.02) || roundsTo(official / factor);
+    const tol = factor >= 1e6 ? 0.1 : 0.02;
+    const larger = within(ratio, factor, tol) || rescaled(official * factor);
+    const smaller = within(ratio, 1 / factor, tol) || rescaled(official / factor);
     if (larger || smaller) {
       out.push(`The claimed value is ~${formatNumber(factor, 0)}\xD7 ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
     }
@@ -5578,6 +6541,8 @@ function normalizePeriod(input) {
   if (q) return `${q[1]}-Q${q[2]}`;
   const m = s.match(/^(\d{4})(0[1-9]|1[0-2])$/);
   if (m) return `${m[1]}-${m[2]}`;
+  const month = s.match(/^(\d{4})[\s-]?M(\d{1,2})$/i);
+  if (month) return `${month[1]}-${month[2].padStart(2, "0")}`;
   const short = s.match(/^(\d{4})-([1-9])$/);
   if (short) return `${short[1]}-0${short[2]}`;
   return s;
@@ -5598,6 +6563,7 @@ async function verifyAgainstRelated(ctx, p, absence, related, details, period, y
     );
   }
   const first = resolved[0].series;
+  const strict = details?.strict_source === true;
   const country = typeof details?.country === "string" ? details.country : p.country;
   return {
     verdict: "cannot_verify",
@@ -5609,13 +6575,13 @@ async function verifyAgainstRelated(ctx, p, absence, related, details, period, y
     period,
     difference: null,
     relative_difference_pct: null,
-    explanation: `This is not a verification of ${p.indicator} for ${first.country?.name ?? country ?? "this economy"}. No source StatCite uses publishes that series for this economy.` + (definition ? ` ${definition}` : "") + " The related central bank figures below are a different measure, shown for orientation only.",
+    explanation: `This is not a verification of ${p.indicator} for ${first.country?.name ?? country ?? "this economy"}. ${strict ? "Its primary source does not publish that series for this economy, and strict_source kept StatCite from asking another." : "No source StatCite uses publishes that series for this economy."}` + (definition ? ` ${definition}` : "") + " The related central bank figures below are a different measure, shown for orientation only.",
     diagnostics,
     series: { id: first.series_id, name: first.name, unit: first.unit },
     ...first.country ? { country: first.country } : {},
     citation: first.citation,
     notes: [
-      "No verdict was reached: the claimed indicator is not published for this economy by any source StatCite serves.",
+      strict ? "No verdict was reached: the primary source does not publish the claimed indicator for this economy, and no other source was asked." : "No verdict was reached: the claimed indicator is not published for this economy by any source StatCite serves.",
       ...first.notes
     ],
     not_verified_because: "no_published_data",
@@ -5623,19 +6589,25 @@ async function verifyAgainstRelated(ctx, p, absence, related, details, period, y
     ...typeof details?.publisher === "string" ? { publisher: details.publisher } : {}
   };
 }
+var tidy = (x) => Number(x.toPrecision(12));
+function gapBetween(a, b) {
+  const places = 13 - Math.floor(Math.log10(Math.max(Math.abs(a), Math.abs(b))));
+  return a === b ? 0 : Number(Math.abs(a - b).toFixed(Math.min(100, Math.max(0, places))));
+}
 function judge(claimed, official, percentKind, p) {
-  const absDiff = Math.abs(claimed - official);
+  const absDiff = gapBetween(claimed, official);
   if (absDiff === 0) return { verdict: "match", why: "exact match" };
-  if (official === 0) {
-    return absDiff <= 0.05 ? { verdict: "close", why: `official value is 0; claimed ${claimed}` } : { verdict: "mismatch", why: `official value is 0; claimed ${claimed}` };
+  if (official === 0 && p.tolerance_abs == null) {
+    const band = percentKind && p.tolerance_pct == null ? 0.3 : 0.05;
+    return { verdict: absDiff <= band ? "close" : "mismatch", why: `official value is 0, claimed ${claimed}` };
   }
-  const relDiff = Math.abs(claimed - official) / Math.abs(official);
+  const relDiff = official === 0 ? Infinity : tidy(absDiff / Math.abs(official));
   if (p.tolerance_abs != null || p.tolerance_pct != null) {
     const okAbs = p.tolerance_abs != null && absDiff <= p.tolerance_abs;
-    const okRel = p.tolerance_pct != null && relDiff * 100 <= p.tolerance_pct;
+    const okRel = p.tolerance_pct != null && tidy(relDiff * 100) <= p.tolerance_pct;
     if (okAbs || okRel) return { verdict: "match", why: "within your specified tolerance" };
-    const nearAbs = p.tolerance_abs != null && absDiff <= p.tolerance_abs * 3;
-    const nearRel = p.tolerance_pct != null && relDiff * 100 <= p.tolerance_pct * 3;
+    const nearAbs = p.tolerance_abs != null && absDiff <= tidy(p.tolerance_abs * 3);
+    const nearRel = p.tolerance_pct != null && tidy(relDiff * 100) <= tidy(p.tolerance_pct * 3);
     if (nearAbs || nearRel) return { verdict: "close", why: "within 3\xD7 your specified tolerance" };
     return { verdict: "mismatch", why: "outside your specified tolerance" };
   }
@@ -5821,7 +6793,7 @@ var SOURCES = [
   {
     id: "usd_pegs",
     name: "Legal US dollar pegs published by issuing monetary authorities",
-    coverage: "The fixed US dollar parities fx_convert uses as exact legs: BBD (Central Bank of Barbados), XCD (Eastern Caribbean Central Bank), BZD (Central Bank of Belize), AWG (Centrale Bank van Aruba), BMD (Bermuda Monetary Authority), BSD (Central Bank of The Bahamas), KYD (Cayman Islands Monetary Authority), SAR (Saudi Central Bank), QAR (Qatar Central Bank) and OMR (Central Bank of Oman). Each parity is applied from the date its source confirms it and never to a future period. Other dates use the World Bank annual average.",
+    coverage: "The fixed US dollar parities fx_convert uses as exact legs: BBD (Central Bank of Barbados), XCD (Eastern Caribbean Central Bank), BZD (Central Bank of Belize), AWG (Centrale Bank van Aruba), BMD (Bermuda Monetary Authority), BSD (Central Bank of The Bahamas), KYD (Cayman Islands Monetary Authority), SAR (Saudi Central Bank), QAR (Qatar Central Bank) and OMR (Central Bank of Oman). Each parity is applied from the date its source confirms it and never to a future period. Other dates use the World Bank annual average. The Bulgarian lev is converted from 1 January 2026 at the fixed 1.95583 per euro set by Council Regulation (EU) 2025/1409, which its citation names and links.",
     access: "Held as constants in core/pegs.ts, each read from the authority's own published page or report on the date recorded with it. No upstream call is made at request time",
     license: "No dataset licence applies: a published legal exchange-rate parity is a fact",
     license_verdict: "served",

@@ -49,7 +49,9 @@ export function copyFallsShort(name: string, url: string): UpstreamError {
   return new UpstreamError(`The source did not answer this request, and StatCite's stored copy does not hold what was asked (${name})`, url);
 }
 
-function doFetch(url: string, signal: AbortSignal, ttlSeconds: number, accept?: string): Promise<Response> {
+/** `fresh` goes past Cloudflare's cache, which keeps any 200, a broken one
+ * included, and would hand the same one to every retry. */
+function doFetch(url: string, signal: AbortSignal, ttlSeconds: number, accept?: string, fresh = false): Promise<Response> {
   return fetch(url, {
     // `accept` is overridable because some official APIs content-negotiate
     // JSON only via a vendor media type: BIS returns SDMX **XML** for a plain
@@ -59,7 +61,7 @@ function doFetch(url: string, signal: AbortSignal, ttlSeconds: number, accept?: 
     redirect: "follow",
     signal,
     // Cloudflare edge cache for upstream GETs (effective on custom domains; ignored elsewhere).
-    cf: { cacheTtl: ttlSeconds, cacheEverything: true },
+    ...(fresh ? { cache: "no-store" } : { cf: { cacheTtl: ttlSeconds, cacheEverything: true } }),
   } as RequestInit);
 }
 
@@ -382,8 +384,8 @@ const isBusy = (r: Reply) => r.status === 429 || r.status >= 500;
 /** One request, body included, so whatever deadline the caller holds covers the
  * body too. It once stopped at the headers, and a slow or endless body had no
  * deadline at all. */
-async function requestOnce(url: string, signal: AbortSignal, ttlSeconds: number, accept: string | undefined, maxBytes: number): Promise<Reply> {
-  const res = await doFetch(url, signal, ttlSeconds, accept);
+async function requestOnce(url: string, signal: AbortSignal, ttlSeconds: number, accept: string | undefined, maxBytes: number, fresh: boolean): Promise<Reply> {
+  const res = await doFetch(url, signal, ttlSeconds, accept, fresh);
   const reply = { status: res.status, ok: res.ok, text: "", sentAt: sentAt(res) };
   if (isBusy(reply)) await res.body?.cancel();
   else if (res.ok) reply.text = await readCapped(res, maxBytes, url);
@@ -568,9 +570,10 @@ async function attemptFetchJson(
     if (attempt > 0 && spentAtStart && Date.now() - now >= timeoutMs) break;
     const isLastAttempt = attempt === maxAttempts - 1;
     const controller = new AbortController();
+    const unusable = lastErr instanceof ShapeError || lastErr instanceof SyntaxError;
     const send = () => {
       countCalls(1);
-      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes);
+      return requestOnce(url, controller.signal, ttlSeconds, accept, maxBytes, unusable);
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Each attempt is counted once, wherever it fails.

@@ -151,6 +151,29 @@ for (const [name, { claims, sources }] of Object.entries(BATCHES)) {
   });
 }
 
+test("a year only the IMF has: 15 claims stay inside the limit in every combination of these outages", async () => {
+  // The World Bank stops at 2024 here and the IMF runs to 2031, so each claim asks
+  // the World Bank, then the IMF, then for the previous edition.
+  const claims = claim("gdp_growth", "2031", 90);
+  const held = new Map<string, [string, HeadersInit]>();
+  for (let i = 0; i < claims.length; i += 5) await batch(claims.slice(i, i + 5), {}, held);
+  for (const e of held.values()) (e[1] as Record<string, string>)["x-statcite-saved-at"] = new Date(Date.now() - 86_400_000).toISOString();
+  assert.ok(held.size >= 15, "the World Bank answers are held");
+  const over: string[] = [];
+  for (const states of combos(Object.entries({ wb: ALL, dm: ["up", "down", "once"], imf: ["up", "down", "gone"], dbn: ["up", "down"] } as Record<string, State[]>) as Array<[string, State[]]>)) {
+    for (const copies of [held, new Map()]) {
+      const label = `${JSON.stringify(states)} ${copies === held ? "held" : "none held"}`;
+      const r = await batch(claims, states, new Map(copies));
+      if (r.n.refused) over.push(`${label}: ${JSON.stringify(r.n)}`);
+      if (states.wb === "up") {
+        assert.equal(r.body.summary.error, 0, label);
+        assert.equal(r.body.summary[states.dm === "down" ? "cannot_verify" : "mismatch"], 15, `${label} ${JSON.stringify(r.body.summary)}`);
+      }
+    }
+  }
+  assert.deepEqual(over, [], "calls were refused before the answer was ready");
+});
+
 const checked = (r: any) => r.body.results.filter((x: any) => x.verification?.revision_check?.status === "checked").length;
 
 test("a previous edition put off during a fault is looked up at the end", async () => {

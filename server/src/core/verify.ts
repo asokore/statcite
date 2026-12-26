@@ -3,10 +3,11 @@
 
 import type { Citation, Ctx, Observation } from "./types.ts";
 import { ToolError, isBankFutureNote } from "./types.ts";
-import { findPeriod, getIndicator, getIndicatorAsOf, previousEditionObservations, requireCountry, servedWeoEdition } from "./series.ts";
+import { findPeriod, getIndicator, getIndicatorAsOf, indicatorFromDataMapper, previousEditionObservations, requireCountry, servedWeoEdition, wbIsPrimarySource } from "./series.ts";
 import { isTransientUpstreamError, UpstreamError } from "./upstream.ts";
 import { formatNumber } from "./text.ts";
 import { getSeries } from "./series.ts";
+import { SDMX_RECENT } from "../adapters/sdmx.ts";
 import { getIndicatorDef } from "./indicators.ts";
 import { imfFiscalYearOf } from "./imf-year-basis.ts";
 import { expectedWeoEdition, previousWeoEdition, nextExpectedWeoEditionLabel } from "./weo-calendar.ts";
@@ -89,8 +90,12 @@ export interface VerifyResult {
    * the primary may recover and serve a different number for the same query. When
    * the primary permanently lacks the series/country (e.g. Taiwan in WDI), the
    * fallback is that country's stable serving source and the verdict is judged
-   * normally with disclosure. Absent otherwise. */
+   * normally with disclosure. The same holds where the World Bank answered but has
+   * no figure for the claimed year and the IMF has one. Absent otherwise. */
   fallback_used?: boolean;
+  /** Present and true when no figure was found and a source that may hold one did
+   * not answer. The same request can get a verdict later, so it is never cached. */
+  source_unavailable?: boolean;
   /** Present and true when the source did not answer and the claim was judged
    * against StatCite's last copy, read on citation.retrieved_at. */
   stored_copy?: boolean;
@@ -176,6 +181,29 @@ function isPercentKind(indicatorKey: string): boolean {
   return def ? def.kind === "percent" : false;
 }
 
+/**
+ * True when the figure is a rate in percent, so the percentage-point bands apply.
+ *
+ * For non-registry (explicit-id) series the unit field is often absent (the
+ * DBnomics adapter carries no unit), so keying off the free-text series NAME
+ * alone lets an upstream rename flip the tolerance model between
+ * percentage-point and relative bands: identical numbers, opposite verdicts.
+ * The series id itself is the stable signal: IMF WEO codes end in
+ * pcent_gdp / pcent_change, so include id and unit alongside the name.
+ *
+ * A Central Bank of Barbados row that states its unit is judged by it. Where it
+ * states none, the whole interest rate table is rates, and in the price tables the
+ * row label tells an inflation rate from an index level. The table name cannot,
+ * because it says "inflation" for both.
+ */
+export function isPercentSeries(s: { series_id: string; name: string; unit?: string | null }): boolean {
+  const cbb = /^caribstat\/CBB\/([^/]+)\/[^#]*#?(.*)$/i.exec(s.series_id);
+  if (cbb && s.unit) return /%|percent/i.test(s.unit);
+  if (cbb?.[1] === "interest-rates") return true;
+  if (cbb?.[1] === "inflation-and-retail-price-index" && /inflation|point to point|moving average/i.test(cbb[2])) return true;
+  return /%|percent|pcent/i.test([s.unit, s.series_id, s.name].filter(Boolean).join(" "));
+}
+
 /** What a batch needs to know to share out the calls one request may make. */
 export interface VerifyEvents {
   /** The official figure is in hand, so only an optional lookup can follow. */
@@ -200,8 +228,12 @@ export async function verifyStat(ctx: Ctx, p: VerifyParams, on: VerifyEvents = {
 
 async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { stored?: boolean }): Promise<VerifyResult> {
   if (!Number.isFinite(p.claimed_value)) throw new ToolError("'claimed_value' must be a number.");
+  for (const name of ["tolerance_abs", "tolerance_pct"] as const) {
+    // No gap can be inside a negative tolerance, so every claim would be a mismatch.
+    if (p[name] != null && !(p[name]! >= 0)) throw new ToolError(`'${name}' must be 0 or more.`, { [name]: p[name] }, "invalid_parameter");
+  }
   const period = normalizePeriod(p.period);
-  if (!/^\d{4}(-Q[1-4]|[QM-]?\d{0,2})?$/i.test(period)) {
+  if (!/^\d{4}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/.test(period)) {
     throw new ToolError("'period' should be a year like '2024' (or a period label matching the series, e.g. '2024-05' or '2024-Q1').", {
       period: p.period,
     });
@@ -222,9 +254,12 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
   let asOfResolved: VerifyResult["as_of"];
   // "No figure for that year" is a statement about the source, so a stored copy
   // without the year is not an answer. One that holds months of the year asked is,
-  // because the reply to it is to name a month.
+  // because the reply to it is to name a month. The BIS and ECB series are months
+  // and nothing else, so for them any month will do, however old the year is.
+  const monthsOnly = Boolean(getIndicatorDef(p.indicator)?.sdmx);
   const needs = (o: Observation[]) =>
-    findPeriod(o, period, year) !== undefined || (period.length === 4 && o.some((x) => x.period.length > 4 && x.period.startsWith(period) && x.value != null));
+    findPeriod(o, period, year) !== undefined ||
+    (period.length === 4 && o.some((x) => x.period.length > 4 && (monthsOnly || x.period.startsWith(period)) && x.value != null));
   const resolveSeries = async () =>
     p.as_of
     ? await (async () => {
@@ -244,7 +279,7 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
         return r;
       })()
     : isRegistry
-      ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs })
+      ? await getIndicator(ctx, p.indicator, p.country ?? "", { strictSource: p.strict_source, needs, period })
       : await getSeries(ctx, p.indicator, { country: p.country, strictSource: p.strict_source, needs });
 
   let result: Awaited<ReturnType<typeof resolveSeries>>;
@@ -270,6 +305,38 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
     return await verifyAgainstRelated(ctx, p, e, related, details, period, year);
   }
 
+  // The World Bank answered and has no figure for the claimed year. get_indicator
+  // goes on to the IMF when it is asked for that year, so a claim must too, or
+  // verify_stat denies a figure get_indicator serves. Asked directly rather than
+  // through the whole chain, because the IMF payload holds every economy: a batch
+  // pays for it once, where DBnomics would cost one call for each claim.
+  let sourceSentence = "";
+  let sourceUnavailable = false;
+  if (isRegistry && !p.as_of && !p.strict_source && period.length === 4 && year >= WEO_FIRST_YEAR && result.series_id.startsWith("worldbank/") && !needs(result.observations)) {
+    const def = getIndicatorDef(p.indicator)!;
+    if (def.datamapper && wbIsPrimarySource(def)) {
+      try {
+        const imf = await indicatorFromDataMapper(ctx, def, requireCountry(p.country!), {});
+        if (needs(imf.observations)) {
+          imf.fallback_used = true;
+          imf.fallback_reason = "definitive";
+          imf.notes.push(
+            `World Bank WDI does not have this indicator/country/period, so it is served from IMF DataMapper API instead. (${result.series_id} has no figure for ${period}.) The two sources can differ for the same year.`,
+          );
+          result = imf;
+          sourceSentence = ` The World Bank has no figure for ${period}, so this is judged against the IMF's.`;
+        } else {
+          sourceSentence = ` The IMF's ${imf.series_id} has none either.`;
+        }
+      } catch (e) {
+        sourceUnavailable = !(e instanceof ToolError);
+        sourceSentence = !sourceUnavailable
+          ? ` The IMF's imf/${def.datamapper[0]} has none either.`
+          : " The IMF publishes this indicator too but did not answer this request, so it may hold a figure. Retry shortly.";
+      }
+    }
+  }
+
   seen.stored = result.stored_copy;
   seen.answered?.();
   const obs = result.observations;
@@ -282,22 +349,16 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
   // as_of result (which is pinned to an old edition precisely so it does NOT
   // reflect the current figure) — a response must never carry both claims.
   notes.push(
-    asOfResolved
+    asOfResolved && result.series_id.startsWith("imf/")
+      ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which is the one the IMF serves today. It may differ from earlier vintages, and later editions may revise it.`
+      : asOfResolved
       ? `Historical-vintage verification: the official value reflects the IMF WEO ${asOfResolved.resolved_vintage} edition, which may differ from both earlier vintages and the source's currently published figure.`
       : result.stored_copy
         ? "Macro data is revised: the official value is the figure the source published when the stored copy was read, and it may differ from the current figure and from what was published at the time of the claim."
         : "Macro data is revised: the official value reflects the source's current published figure, which may differ from what was published at the time of the claim.",
   );
 
-  // For non-registry (explicit-id) series the unit field is often absent (the
-  // DBnomics adapter carries no unit), so keying off the free-text series NAME
-  // alone lets an upstream rename flip the tolerance model between
-  // percentage-point and relative bands — identical numbers, opposite verdicts.
-  // The series id itself is the stable signal: IMF WEO codes end in
-  // pcent_gdp / pcent_change, so include id and unit alongside the name.
-  const percentKind = isRegistry
-    ? isPercentKind(p.indicator)
-    : /%|percent|pcent/i.test([result.unit, result.series_id, result.name].filter(Boolean).join(" "));
+  const percentKind = isRegistry ? isPercentKind(p.indicator) : isPercentSeries(result);
 
   // IMF WEO/Fiscal Monitor series are the only ones whose actual-vs-projection
   // status comes from the boundary heuristic (design D3); the colon keeps
@@ -312,6 +373,8 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
     // Look for nearby periods to explain what we *do* have (capped for readability).
     const near = obs.filter((o) => Math.abs(parseInt(o.period.slice(0, 4), 10) - year) <= 2 && o.value != null).slice(-6);
     const range = obs.length ? `${obs[0].period}–${obs[obs.length - 1].period}` : "none";
+    // A read of the recent months does not say where the source's range starts.
+    const extent = monthsOnly && obs.length > 0 && obs.length <= SDMX_RECENT ? `The latest value is for ${obs[obs.length - 1].period}.` : `Available range: ${range}.`;
     const freqHint =
       obs.some((o) => o.period.length > 4) && period.length === 4
         ? ` This series is higher-frequency, specify the period as ${obs.some((o) => /Q/i.test(o.period)) ? "YYYY-Qn" : "YYYY-MM"}.`
@@ -328,8 +391,9 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
       relative_difference_pct: null,
       explanation:
         `No official observation for ${period} in ${result.series_id}` +
-        `${result.country ? ` (${result.country.name})` : ""}. Available range: ${range}.` +
+        `${result.country ? ` (${result.country.name})` : ""}. ${extent}` +
         (near.length ? ` Nearby values: ${near.map((o) => `${o.period}: ${fmt(o.value!)}`).join(", ")}.` : "") +
+        sourceSentence +
         freqHint,
       diagnostics,
       series: { id: result.series_id, name: result.name, unit: result.unit ?? undefined },
@@ -337,6 +401,7 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
       citation: result.citation,
       notes,
       ...(result.fallback_used ? { fallback_used: true } : {}),
+      ...(sourceUnavailable ? { source_unavailable: true } : {}),
       ...(asOfResolved ? { as_of: asOfResolved } : {}),
     };
   }
@@ -367,10 +432,19 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
   const diff = p.claimed_value - official;
   const relPct = official !== 0 ? (diff / Math.abs(official)) * 100 : null;
 
+  const { verdict, why } = judge(p.claimed_value, official, percentKind, p);
+
   // Diagnostics for classic errors.
   const ratio = official !== 0 ? p.claimed_value / official : null;
   diagnostics.push(...scaleDiagnostics(p.claimed_value, official));
-  if (ratio != null && ratio < 0 && within(-ratio, 1, 0.02)) {
+  // Levels are judged relatively, so a small one quoted to one decimal can be
+  // the official figure exactly as rounded and still fall outside the bands.
+  if (!percentKind && verdict === "mismatch" && ratio != null && ratio > 0 && (decimalsOf(p.claimed_value) ?? 0) >= 1 && roundsTo(official, p.claimed_value)) {
+    diagnostics.push("The official figure rounds to this at the precision given. Quote more decimals.");
+  }
+  // The rounding arm is for a claim like 1.2 against -1.2314, 2.5% apart. It stops at
+  // 5%, because 1 is also -0.6 rounded, and that says nothing about a sign.
+  if (ratio != null && ratio < 0 && (within(-ratio, 1, 0.02) || (within(-ratio, 1, 0.05) && roundsTo(official, p.claimed_value)))) {
     diagnostics.push(
       "The claimed value is approximately the official figure with the opposite sign, possibly a sign-convention mix-up (e.g. a fiscal deficit quoted as positive where the source reports net lending as negative).",
     );
@@ -381,7 +455,9 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
   // strictly better than the matched year's, or an exactly correct claim gets
   // told its year may be wrong. Measured on three real World Bank series before
   // this was tightened: 36% to 43% of exactly-correct claims drew this line.
-  for (const offset of [-2, -1, 1, 2]) {
+  // Nor is a claim that already matches its own year asked about: a correct figure
+  // rounded to one decimal is often nearer a neighbour (7.3 for 7.335, beside 7.303).
+  for (const offset of verdict === "match" ? [] : [-2, -1, 1, 2]) {
     const v = obs.find((o) => o.period === String(year + offset))?.value;
     if (
       v != null &&
@@ -435,8 +511,6 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
     };
   }
 
-  const { verdict, why } = judge(p.claimed_value, official, percentKind, p);
-
   // Revision probe (GROWTH-PLAN Phase 1b): a mismatch against today's data may
   // be a claim that was RIGHT against an earlier vintage. For the six
   // WEO-dated indicators, re-judge the claim against the previous edition —
@@ -472,7 +546,9 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
         const prevObs = prev.find((o) => o.period === period && o.value != null);
         const prevValue = prevObs ? prevObs.value : null;
         const servedFromWeo = imfHeuristicSeries && !/^dbnomics\/IMF\/FM:/i.test(result.series_id) && !(result.series_id.startsWith("imf/") && def.datamapper?.[1] === "FM");
-        const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict !== "mismatch";
+        // A match and nothing less. Counting "close" excused an author's error as a
+        // revision where the two editions agreed.
+        const matches = prevValue != null && judge(p.claimed_value, prevValue, percentKind, p).verdict === "match";
         revisionCheck = {
           status: "checked",
           previous_edition: `WEO ${prevEdition}`,
@@ -530,7 +606,7 @@ async function verifyStatCore(ctx: Ctx, p: VerifyParams, seen: VerifyEvents & { 
     period,
     difference: Number(diff.toFixed(6)),
     relative_difference_pct: relPct == null ? null : Number(relPct.toFixed(3)),
-    explanation: explanation + yearSentence,
+    explanation: explanation + yearSentence + sourceSentence,
     diagnostics,
     series: { id: result.series_id, name: result.name, unit: result.unit ?? undefined },
     country: result.country,
@@ -550,6 +626,15 @@ function decimalsOf(x: number): number | null {
   return dot < 0 ? 0 : s.length - dot - 1;
 }
 
+/** True when v, rounded to the claim's own decimal places, equals the claim. Signs are ignored. */
+function roundsTo(v: number, claimed: number): boolean {
+  const d = decimalsOf(claimed);
+  if (d == null || d > 12) return false;
+  const m = 10 ** d;
+  const r = Math.round((Math.abs(v) + 1e-12) * m) / m;
+  return Math.abs(r - Math.abs(claimed)) <= Math.abs(claimed) * 1e-9;
+}
+
 /** Significant digits in a claim as written. */
 function sigDigitsOf(x: number): number {
   const s = String(Math.abs(x)).replace(/e.*$/i, "").replace(".", "").replace(/^0+/, "");
@@ -566,19 +651,16 @@ function sigDigitsOf(x: number): number {
  * rounded to the claim's own decimal places, equals it. That second test needs
  * at least two significant digits, because at one digit rounding is too coarse
  * to tell a scale slip from a coincidence.
+ *
+ * From a million up the ratio test allows 10%. A chance match is not realistic
+ * there, and "4.2" for 4.38 trillion is a trillions claim that is also a little off.
  */
 export function scaleDiagnostics(claimed: number, official: number): string[] {
   const out: string[] = [];
   if (official === 0) return out;
   const ratio = claimed / official;
   if (!(ratio > 0)) return out;
-  const d = decimalsOf(claimed);
-  const roundsTo = (v: number) => {
-    if (d == null || d > 12 || sigDigitsOf(claimed) < 2) return false;
-    const m = 10 ** d;
-    const r = Math.round((Math.abs(v) + 1e-12) * m) / m;
-    return Math.abs(r - Math.abs(claimed)) <= Math.abs(claimed) * 1e-9;
-  };
+  const rescaled = (v: number) => sigDigitsOf(claimed) >= 2 && roundsTo(v, claimed);
   for (const [factor, label] of [
     [100, "a percent-vs-decimal mix-up (e.g. 0.05 vs 5%)"],
     [1000, "a thousands scaling difference"],
@@ -586,8 +668,9 @@ export function scaleDiagnostics(claimed: number, official: number): string[] {
     [1e9, "a billions scaling difference"],
     [1e12, "a trillions scaling difference"],
   ] as Array<[number, string]>) {
-    const larger = within(ratio, factor, 0.02) || roundsTo(official * factor);
-    const smaller = within(ratio, 1 / factor, 0.02) || roundsTo(official / factor);
+    const tol = factor >= 1e6 ? 0.1 : 0.02;
+    const larger = within(ratio, factor, tol) || rescaled(official * factor);
+    const smaller = within(ratio, 1 / factor, tol) || rescaled(official / factor);
     if (larger || smaller) {
       out.push(`The claimed value is ~${formatNumber(factor, 0)}× ${larger ? "larger" : "smaller"} than the official figure, possibly ${label}.`);
     }
@@ -599,13 +682,15 @@ function within(x: number, target: number, tolFrac: number): boolean {
   return Math.abs(x - target) / target <= tolFrac;
 }
 
-/** Normalize claim-period spellings to source labels: "2024Q1"/"2024 Q1" → "2024-Q1", "202405" → "2024-05". */
+/** Normalize claim-period spellings to source labels: "2024Q1"/"2024 Q1" → "2024-Q1", "202405"/"2024M05"/"2024M5" → "2024-05". */
 export function normalizePeriod(input: string): string {
   const s = input.trim();
   const q = s.match(/^(\d{4})[\s-]?Q([1-4])$/i);
   if (q) return `${q[1]}-Q${q[2]}`;
   const m = s.match(/^(\d{4})(0[1-9]|1[0-2])$/);
   if (m) return `${m[1]}-${m[2]}`;
+  const month = s.match(/^(\d{4})[\s-]?M(\d{1,2})$/i);
+  if (month) return `${month[1]}-${month[2].padStart(2, "0")}`;
   const short = s.match(/^(\d{4})-([1-9])$/);
   if (short) return `${short[1]}-0${short[2]}`;
   return s;
@@ -651,6 +736,8 @@ async function verifyAgainstRelated(
   }
 
   const first = resolved[0].series;
+  // Under strict_source only the primary was asked, so nothing is said of the rest.
+  const strict = details?.strict_source === true;
   const country = typeof details?.country === "string" ? details.country : p.country;
   return {
     verdict: "cannot_verify",
@@ -663,7 +750,7 @@ async function verifyAgainstRelated(
     difference: null,
     relative_difference_pct: null,
     explanation:
-      `This is not a verification of ${p.indicator} for ${first.country?.name ?? country ?? "this economy"}. No source StatCite uses publishes that series for this economy.` +
+      `This is not a verification of ${p.indicator} for ${first.country?.name ?? country ?? "this economy"}. ${strict ? "Its primary source does not publish that series for this economy, and strict_source kept StatCite from asking another." : "No source StatCite uses publishes that series for this economy."}` +
       (definition ? ` ${definition}` : "") +
       " The related central bank figures below are a different measure, shown for orientation only.",
     diagnostics,
@@ -671,7 +758,9 @@ async function verifyAgainstRelated(
     ...(first.country ? { country: first.country } : {}),
     citation: first.citation!,
     notes: [
-      "No verdict was reached: the claimed indicator is not published for this economy by any source StatCite serves.",
+      strict
+        ? "No verdict was reached: the primary source does not publish the claimed indicator for this economy, and no other source was asked."
+        : "No verdict was reached: the claimed indicator is not published for this economy by any source StatCite serves.",
       ...first.notes,
     ],
     not_verified_because: "no_published_data",
@@ -680,28 +769,41 @@ async function verifyAgainstRelated(
   } as VerifyResult;
 }
 
+/** Binary arithmetic taken off a result, so -7.6 against -7.9 is 0.3 and not
+ * 0.3000000000000007. Without it the same gap fell either side of a band edge,
+ * depending on the pair. */
+const tidy = (x: number): number => Number(x.toPrecision(12));
+
+/** |a - b| to 14 significant digits of the larger, which is all the pair can carry. */
+function gapBetween(a: number, b: number): number {
+  const places = 13 - Math.floor(Math.log10(Math.max(Math.abs(a), Math.abs(b))));
+  return a === b ? 0 : Number(Math.abs(a - b).toFixed(Math.min(100, Math.max(0, places))));
+}
+
 export function judge(
   claimed: number,
   official: number,
   percentKind: boolean,
   p: Pick<VerifyParams, "tolerance_abs" | "tolerance_pct">,
 ): { verdict: Exclude<Verdict, "cannot_verify">; why: string } {
-  const absDiff = Math.abs(claimed - official);
+  const absDiff = gapBetween(claimed, official);
   if (absDiff === 0) return { verdict: "match", why: "exact match" };
-  if (official === 0) {
-    // No meaningful relative difference against a zero official value.
-    return absDiff <= 0.05
-      ? { verdict: "close", why: `official value is 0; claimed ${claimed}` }
-      : { verdict: "mismatch", why: `official value is 0; claimed ${claimed}` };
+  if (official === 0 && p.tolerance_abs == null) {
+    // No meaningful relative difference against a zero official value, so only the
+    // absolute band applies. It is never a match, because a claim of something does
+    // not agree with a zero. A caller's absolute tolerance is their own
+    // band and is read below.
+    const band = percentKind && p.tolerance_pct == null ? 0.3 : 0.05;
+    return { verdict: absDiff <= band ? "close" : "mismatch", why: `official value is 0, claimed ${claimed}` };
   }
-  const relDiff = Math.abs(claimed - official) / Math.abs(official);
+  const relDiff = official === 0 ? Infinity : tidy(absDiff / Math.abs(official));
 
   if (p.tolerance_abs != null || p.tolerance_pct != null) {
     const okAbs = p.tolerance_abs != null && absDiff <= p.tolerance_abs;
-    const okRel = p.tolerance_pct != null && relDiff * 100 <= p.tolerance_pct;
+    const okRel = p.tolerance_pct != null && tidy(relDiff * 100) <= p.tolerance_pct;
     if (okAbs || okRel) return { verdict: "match", why: "within your specified tolerance" };
-    const nearAbs = p.tolerance_abs != null && absDiff <= p.tolerance_abs * 3;
-    const nearRel = p.tolerance_pct != null && relDiff * 100 <= p.tolerance_pct * 3;
+    const nearAbs = p.tolerance_abs != null && absDiff <= tidy(p.tolerance_abs * 3);
+    const nearRel = p.tolerance_pct != null && tidy(relDiff * 100) <= tidy(p.tolerance_pct * 3);
     if (nearAbs || nearRel) return { verdict: "close", why: "within 3× your specified tolerance" };
     return { verdict: "mismatch", why: "outside your specified tolerance" };
   }

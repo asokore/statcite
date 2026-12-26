@@ -101,6 +101,8 @@ export interface CaribstatSeries {
   doc: CaribstatDoc;
   label: string;
   unit?: string;
+  /** Set on a Barbados row whose unit the bank does not print. */
+  unitNote?: string;
   observations: Observation[];
   apiUrl: string;
   /** Set when the id named no row and the table has several. The caller got
@@ -154,7 +156,7 @@ const ID_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const MAX_ROW_SELECTOR = 200;
 
 function malformedId(id: string, why: string, example: string): ToolError {
-  return new ToolError(`Malformed caribstat series id '${quoteInput(id, 120)}': ${why}. ${example} Add '#Row Label' to select one row.`, {
+  return new ToolError(`Malformed caribstat series id '${quoteInput(id, 120)}': ${why}. ${example} Add '#Row Label' (over HTTP, &row=<label>) to select one row.`, {
     series_id: quoteInput(id, 200),
   });
 }
@@ -181,7 +183,7 @@ export function parseCaribstatId(id: string): ParsedId {
   if (bits[0]?.toLowerCase() === "cbb") {
     if (bits.length < 3) {
       throw new ToolError(
-        `Malformed caribstat series id '${id}'. Central Bank of Barbados ids have the form 'caribstat/CBB/{category}/{sheet}', e.g. 'caribstat/CBB/balance-of-payments-reports/analytical-summary'. Add '#Row Label' to select one row.`,
+        `Malformed caribstat series id '${id}'. Central Bank of Barbados ids have the form 'caribstat/CBB/{category}/{sheet}', e.g. 'caribstat/CBB/balance-of-payments-reports/analytical-summary'. Add '#Row Label' (over HTTP, &row=<label>) to select one row.`,
         { series_id: id },
       );
     }
@@ -201,7 +203,7 @@ export function parseCaribstatId(id: string): ParsedId {
 
   if (bits.length < 3) {
     throw new ToolError(
-      `Malformed caribstat series id '${id}'. Expected 'caribstat/{PROVIDER}/{table}/{ISO3}.{freq}', e.g. 'caribstat/ECCB/total-public-sector-debt/AIA.a'. Add '#Row Label' to select one row.`,
+      `Malformed caribstat series id '${id}'. Expected 'caribstat/{PROVIDER}/{table}/{ISO3}.{freq}', e.g. 'caribstat/ECCB/total-public-sector-debt/AIA.a'. Add '#Row Label' (over HTTP, &row=<label>) to select one row.`,
       { series_id: id },
     );
   }
@@ -506,6 +508,17 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
     })) as CaribstatDoc;
   } catch (e) {
     if (e instanceof Error && /HTTP 404/.test(e.message)) {
+      const cbb = parsed.provider === "CBB" ? CARIBSTAT_CATALOGUE.filter((x) => x.provider === "CBB") : [];
+      if (cbb.length) {
+        const known = cbb.find((x) => x.table === parsed.table);
+        throw new ToolError(
+          `No CaribStat series '${canonicalCaribstatBase(parsed)}'. ` +
+            (known
+              ? `The Central Bank of Barbados table '${known.table}' has these sheets: ${known.sheets!.join(", ")}.`
+              : `The Central Bank of Barbados tables are: ${cbb.map((x) => x.table).join(", ")}.`),
+          { series_id: canonicalCaribstatBase(parsed), api_url: apiUrl, no_published_data: true, ...(known ? { available_sheets: known.sheets } : { available_tables: cbb.map((x) => x.table) }) },
+        );
+      }
       throw new ToolError(
         `No CaribStat series '${canonicalCaribstatBase(parsed)}'. That combination of table, country and frequency is not collected. Not every table exists at every frequency: consumer-price-index is annual and quarterly only, and public-sector-debt is annual only.`,
         { series_id: canonicalCaribstatBase(parsed), api_url: apiUrl, no_published_data: true },
@@ -515,7 +528,14 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
   }
 
   doc = sanitiseDoc(doc);
-  const row = selectRow(doc, parsed.row);
+  let want = parsed.row;
+  if (parsed.provider === "CBB") {
+    const named = nameCbbRows(doc, `${parsed.table}/${parsed.sheet}`);
+    doc = named.doc;
+    if (want) want = named.resolve(want);
+  }
+  const row = selectRow(doc, want);
+  const unit = row.unit ?? (parsed.provider === "CBB" ? cbbUnit(`${parsed.table}/${parsed.sheet}`, row.label) : undefined);
   const future = new Set(Array.isArray(doc.future_periods) ? doc.future_periods : []);
   const observations = future.size
     ? row.observations.map((o) => (future.has(o.period) && o.value !== null ? { ...o, note: bankFutureNote(o.period) } : o))
@@ -533,7 +553,8 @@ export async function fetchCaribstatSeries(id: string, opts: { origin?: string; 
   return {
     doc,
     label: row.label,
-    unit: row.unit,
+    unit,
+    ...(parsed.provider === "CBB" && !unit ? { unitNote: CBB_UNIT_NOTE } : {}),
     observations,
     apiUrl,
     canonicalBase: canonicalCaribstatBase(parsed),
@@ -708,6 +729,199 @@ function sanitiseDoc(doc: CaribstatDoc): CaribstatDoc {
 }
 
 /**
+ * Barbados rows whose collected label is not what the bank's workbook prints.
+ *
+ * The workbooks print their headings over two or three rows, and the collected
+ * file kept one of them. "Total" in table-i5d is the men alone, with the women
+ * in a row that has no label, and "G3A" in g1 is imports. Each entry gives the
+ * row's position, the label in the collected file and the label read from the
+ * workbook, whose cells and sums were checked on 2026-12-26. Examples: men plus
+ * women in table-i5d make the persons employed in table-i5, and exports less
+ * imports in g1 make its balance of visible trade.
+ *
+ * A sheet is relabelled only when every entry matches, on its old or its new
+ * label. So a file that is collected again with the right labels, or with rows
+ * moved, is never given a wrong one. `misleading` marks the sheets whose old
+ * labels name something else. If one of those stops matching, the rows still
+ * carrying an old label are withheld.
+ */
+type CbbLabel = [index: number, collected: string, printed: string];
+const split = (index: number, heading: string, first: string, second: string, collected = heading): CbbLabel[] => [
+  [index, collected, `${heading}: ${first}`],
+  [index + 1, "", `${heading}: ${second}`],
+];
+const DEPOSIT_LABELS: CbbLabel[] = ([
+  [0, "Central Bank"], [2, "Other Depository Corporations"], [5, "Government"], [7, "Non-Residents"],
+  [10, "Other Financial Corporations"], [12, "Public Non-Financial Corporations"],
+  [14, "Private Non-Financial Corporations"], [16, "Other Resident Sectors"],
+] as Array<[number, string]>).flatMap(([i, holder]) => split(i, holder, "Transferable", "Other"));
+const CBB_LABELS: Record<string, { rows: CbbLabel[]; misleading?: true }> = {
+  "trade-in-goods-barbados/g1": {
+    misleading: true,
+    rows: [
+      [0, "G3A", "Imports (CIF)"], [1, "Total", "Exports (FOB): Total"],
+      [2, "G2", "Exports (FOB): Domestic"], [3, "G4A", "Exports (FOB): Re-Exports"],
+    ],
+  },
+  "labour-statistics/table-i5d": {
+    misleading: true,
+    rows: [
+      "Employer", "Government Employee - Total", "Private Employee - Total", "Self Employed - Total",
+      "Unpaid Family Worker - Total", "Apprentice - Total", "Other - Total", "Not Stated - Total", "Total",
+    ].flatMap((status, i) => split(i * 2, status, "Male", "Female")),
+  },
+  "labour-statistics/table-i5e": {
+    misleading: true,
+    rows: ["1 Month or less", "Between 1 and 3 Months", "Between 3 Months and 1 Year", "Over 1 Year", "Not Stated"]
+      .flatMap((length, i) => split(i * 2, length, "Male", "Female")),
+  },
+  "interest-rates/e1": {
+    misleading: true,
+    rows: [
+      ...split(0, "Deposits: Savings", "Min", "Max"),
+      ...split(2, "Deposits: Time: 3 Months", "Min", "Max", "Deposits: Time"),
+      ...split(4, "Deposits: Time: 6 Months", "Min", "Max", "(Percentage Per Annum): (Percentage Per Annum)"),
+      ...split(6, "Deposits: Time: 12 Months", "Min", "Max", ""),
+      [8, "(Percentage Per Annum): Weighted Average", "Deposits: Weighted Average"],
+      ...split(9, "Loans: Prime Lending", "Min", "Max"),
+      ...split(12, "Loans: Weighted Average", "Total Loans", "Selected Loans"),
+    ],
+  },
+  "commercial-banks-deposit-liabilities/bankdeptot": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/cudeposits": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/partiiideptot": { misleading: true, rows: DEPOSIT_LABELS },
+  "commercial-banks-deposit-liabilities/b2c5": {
+    rows: [
+      [3, "TOTAL: TOTAL", "New Credit Extended: TOTAL"],
+      [19, "PROVISIONAL: Platinum", "Total Number of Cards Issued: Platinum"],
+      [20, "Other", "Total Number of Cards Issued: Other"],
+    ],
+  },
+  "statistics/loans-deposits": {
+    misleading: true,
+    rows: [[8, "BD$Millions: FOREIGN CURRENCY", "LOAN/DEPOSIT RATIO (%): FOREIGN CURRENCY"]],
+  },
+  "statistics/b2f": { rows: [[14, "PROVISIONAL: Derivatives", "OTHER: Derivatives"]] },
+  "statistics/b3f": {
+    rows: [
+      [4, "INVESTMENT PORTFOLIO BY COUNTRY - BOOK VALUE: Shares & Other Equity (Excl. Venture Capital)", "BARBADOS: Shares & Other Equity (Excl. Venture Capital)"],
+      [5, "INVESTMENT PORTFOLIO BY COUNTRY - BOOK VALUE: Derivatives", "BARBADOS: Derivatives"],
+      [14, "PROVISIONAL: Derivatives", "OTHER: Derivatives"],
+    ],
+  },
+  "international-reserves/internationalreserves": {
+    rows: [[2, "TOTAL: TOTAL", "GROSS FOREIGN ASSETS: TOTAL"], [17, "Other: Other", "RESERVE LIABILITIES: Other"]],
+  },
+  "depository-corporations-survey/dcs-broadmoney": { rows: [[5, "Total", "DOMESTIC CLAIMS: Total"]] },
+  "tourism/h1-processing": { rows: [[11, "Total", "Total Long-Stay Arrivals: Total"]] },
+};
+
+/** What a whole sheet measures, where its rows do not say. The total of g2b is
+ * the "Exports (FOB): Domestic" of g1 in every month checked on 2026-12-26, and
+ * a bare "Sugar" was read as imports. */
+const CBB_SHEET_FLOWS: Record<string, string> = { "trade-in-goods-barbados/g2b": "Domestic exports" };
+
+/** A Barbados document under the bank's own row labels. A row with no label in
+ * the file and none in the workbook is withheld, because nothing says what it
+ * measures. `resolve` reads a selector written with an old label: one that named
+ * a single row still finds it, and one that covered two is left to selectRow,
+ * which refuses it and names both. */
+function nameCbbRows(doc: CaribstatDoc, key: string): { doc: CaribstatDoc; resolve: (want: string) => string } {
+  const plain = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
+  const rule = CBB_LABELS[key];
+  const rows = rule?.rows ?? [];
+  const fits = rows.every(([i, collected, printed]) => {
+    const label = doc.series[i] && plain(doc.series[i].label);
+    return label === plain(collected) || label === plain(printed);
+  });
+  const printedAt = new Map(fits ? rows.map(([i, , printed]) => [i, printed]) : []);
+  const stale = new Set(!fits && rule?.misleading ? rows.map(([, collected]) => plain(collected)) : []);
+  const labelled = doc.series.map((s, i) => (printedAt.has(i) ? { ...s, label: printedAt.get(i)! } : s));
+  const flow = CBB_SHEET_FLOWS[key];
+  const series = labelled.filter((s) => plain(s.label) && !stale.has(plain(s.label))).map((s) => (flow ? { ...s, label: `${flow}: ${s.label}` } : s));
+  const withheld = labelled.length - series.length;
+  return {
+    doc: { ...doc, series },
+    resolve: (want) => {
+      if (series.some((s) => s.label === want)) return want;
+      // A label without its flow is the workbook's own, and earlier answers gave it.
+      const full = `${flow}: ${want}`;
+      if (flow && series.some((s) => plain(s.label).startsWith(plain(full.replace(/\s*\[\d+.*$/, ""))))) return full;
+      // Some printed labels hold two spaces together, which a page or a
+      // client may close up.
+      const loose = series.filter((s) => plain(s.label) === plain(want));
+      if (loose.length) return loose.length === 1 ? loose[0].label : want;
+      const position = /^\s*\[(\d+)(?:\s+of\s+\d+)?\]/i.exec(want);
+      const old = position
+        ? rows.filter(([, collected]) => !collected)[Number(position[1]) - 1]
+        : rows.find(([, collected], i) => collected && plain(collected) === plain(want) && rows[i + 1]?.[1] !== "");
+      if (fits && old) return old[2];
+      if (withheld && (position || stale.has(plain(want)))) {
+        throw new ToolError(
+          `StatCite does not serve row '${quoteInput(want, 80)}' of ${key}. ` +
+            (stale.size
+              ? "The sheet's layout has changed since its labels were checked against the bank's workbook, so what this row measures cannot be shown. "
+              : "The bank's workbook prints no heading for that column, so what it measures cannot be shown. ") +
+            `Available rows: ${rowList(rowNames({ ...doc, series }, true))}`,
+          { table: key, country: doc.country.iso3, withheld_rows: withheld, available_rows: rowNames({ ...doc, series }) },
+        );
+      }
+      return want;
+    },
+  };
+}
+
+/** Said in place of a unit the bank does not print. */
+export const CBB_UNIT_NOTE = "The unit is not recorded here. Check the bank's table before quoting this value.";
+
+/** The unit each Barbados sheet prints, read from its workbook on 2026-12-26.
+ * The collected files carry none. Left out because their sheets print none:
+ * tourism/h1-processing, labour-statistics/table-i5f, and b2c5, which mixes money
+ * with card counts. Sheet e2 states its rates in per cent in its footnotes. */
+const CBB_UNITS: Record<string, string> = Object.fromEntries(([
+  ["BD$ millions", "balance-of-payments-reports", ["standard-summary", "financial-account-balances", "net-acquision-of-assets", "net-incurrence-of-liabilities", "financial-account-summary", "other-services", "primary-income", "secondary-income", "transport", "current-account", "analytical-summary", "capital-account", "travel", "government-nie"]],
+  ["BD$ millions", "gross-domestic-product", ["real-gdp-2016-prices", "real-gdp-2010-prices"]],
+  ["BD$ millions", "statistics", ["depositorycorporations", "monetaryauthorities", "loans-deposits"]],
+  ["BD$000", "statistics", ["b2f", "b3f"]],
+  ["BD$000", "commercial-banks-deposit-liabilities", ["bankdeptot", "cudeposits", "partiiideptot", "bankloantot", "culoans", "partiiiloantot", "b2c-expanded", "b2c1", "b2c2", "b2c3", "b2c4"]],
+  ["BD$000", "commercial-banks-provisional-deposit-liabilities", ["b2e1a", "b2e", "b2e1", "b2e2", "b2e3", "b2e4"]],
+  ["BD$000", "depository-corporations-survey", ["dcs-broadmoney", "dcs-domestic-claims-expanded"]],
+  ["BD$000", "international-reserves", ["nda", "internationalreserves"]],
+  ["BD$000", "trade-in-goods-barbados", ["g1", "g1a", "g2a", "g2b", "g3a", "g3b", "g4a", "g4b"]],
+  ["BD$ per unit of the named currency", "exchange-rates-cbob", ["e3", "e4"]],
+  ["%", "financial-soundness-indicators", ["core-fis-for-deposit-takers"]],
+  ["%", "inflation-and-retail-price-index", ["inflation"]],
+  ["% per annum", "interest-rates", ["e1"]],
+  ["%", "interest-rates", ["e2"]],
+  ["'000 persons", "labour-statistics", ["table-i5", "table-i5a", "table-i5b", "table-i5c1", "table-i5c2", "table-i5d", "table-i5e"]],
+  ["Index (1982 = 100)", "index-of-industrial-production", ["1982-avg", "1982-eop"]],
+  ["Index (1994 = 100)", "index-of-industrial-production", ["1994-avg", "1994-eop"]],
+  ["Index (1980 = 100)", "the-wages-index", ["wagesindex"]],
+  ["Index (October 1965 = 100)", "inflation-and-retail-price-index", ["oct1965-avg", "oct1965-eop"]],
+  ["Index (March 1980 = 100)", "inflation-and-retail-price-index", ["mar1980-avg", "mar1980-eop"]],
+  ["Index (May 1994 = 100)", "inflation-and-retail-price-index", ["may1994-avg", "may1994-eop"]],
+  ["Index (July 2001 = 100)", "inflation-and-retail-price-index", ["jul2001-avg", "jul2001-eop", "jul2001-avg-rw", "jul2001-eop-rw"]],
+  ["Index (July 2018 = 100)", "inflation-and-retail-price-index", ["jul2018-avg-rw", "jul2018-eop-rw"]],
+] as Array<[string, string, string[]]>).flatMap(([unit, table, sheets]) => sheets.map((sheet) => [`${table}/${sheet}`, unit])));
+
+/** Rows that do not share their sheet's unit. The two inflation rows equal the
+ * rows of the sheet headed "INFLATION RATE %". GDP per head is not in BD$
+ * millions, and the workbook does not say what it is in. */
+const CBB_ROW_UNITS = new Map<string, string | undefined>([
+  ["12-Month Inflation", "%"],
+  ["Point-to-Point Inflation", "%"],
+  ["Real Gross Domestic Product per Capita", undefined],
+]);
+
+/** The unit of one Barbados row. A mark in the row's own label wins. */
+function cbbUnit(key: string, label: string): string | undefined {
+  if (label.includes("%")) return "%";
+  if (CBB_ROW_UNITS.has(label)) return CBB_ROW_UNITS.get(label);
+  const unit = CBB_UNITS[key];
+  return label.includes("(000)") && !unit?.startsWith("'000") ? "thousands" : unit;
+}
+
+/**
  * What CaribStat actually holds, for search.
  *
  * These are NOT registry indicator keys and are deliberately not modelled as
@@ -745,6 +959,10 @@ export interface CaribstatTable {
    * The guard in server/test/caribstat.test.ts runs every one of these through
    * the production selectRow against the real published labels. */
   sampleRow: string;
+  /** The row, and for CBB the sheet, that answers a topic better than
+   * sampleRow does. The longest topic in the query wins, then the first listed.
+   * Each key is also in `topics`. */
+  rows?: Record<string, { row: string; sheet?: string }>;
 }
 
 /** Grenada, St Kitts and Nevis and the ECCU aggregate: the 2018 base-year
@@ -756,6 +974,11 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
     provider: "ECCB", table: "total-public-sector-debt", title: "Total Public Sector Debt",
     freqs: ["a", "q"], geographies: 9, sampleRow: "Central Government Debt",
     topics: ["debt", "public sector debt", "government debt", "external debt", "domestic debt"],
+    rows: {
+      "public sector debt": { row: "Public Sector Debt" },
+      "external debt": { row: "Public Sector External Debt" },
+      "domestic debt": { row: "Public Sector Domestic Debt" },
+    },
   },
   {
     provider: "ECCB", table: "debt-to-gdp", title: "Debt to GDP",
@@ -766,7 +989,17 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
   {
     provider: "ECCB", table: "central-government-fiscal-accounts", title: "Central Government Fiscal Accounts",
     freqs: ["a", "q", "m"], geographies: 9, sampleRow: "Total Revenue and Grants",
-    topics: ["fiscal", "revenue", "expenditure", "budget", "deficit", "tax", "grants"],
+    topics: ["fiscal", "revenue", "expenditure", "government spending", "budget", "deficit", "tax", "grants", "fiscal balance", "primary balance"],
+    rows: {
+      "fiscal balance": { row: "Overall Balance (after Grants)" },
+      "primary balance": { row: "Primary Balance (after Grants)" },
+      "deficit": { row: "Overall Balance (after Grants)" },
+      "budget": { row: "Overall Balance (after Grants)" },
+      "expenditure": { row: "Current Expenditure" },
+      "government spending": { row: "Current Expenditure" },
+      "tax": { row: "Tax Revenue" },
+      "grants": { row: "Grants" },
+    },
   },
   {
     provider: "ECCB", table: "consumer-price-index", title: "Consumer Price Index",
@@ -776,17 +1009,20 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
   {
     provider: "ECCB", table: "summarized-monetary-survey", title: "Summarized Monetary Survey",
     freqs: ["a", "q", "m"], geographies: 9, sampleRow: "Broad Money Liabilities (M2)",
-    topics: ["money supply", "monetary", "m2", "credit", "deposits", "reserves"],
+    topics: ["money supply", "monetary", "m2", "credit", "deposits"],
+    rows: { "credit": { row: "Claims On Private Sector" } },
   },
   {
     provider: "ECCB", table: "interest-rates-deposits-loans", title: "Interest Rates on Deposits and Loans",
     freqs: ["a", "q", "m"], geographies: 9, sampleRow: "Discount Rate",
     topics: ["interest rate", "lending rate", "deposit rate", "spread"],
+    rows: { "lending rate": { row: "Banks Prime Loan Rate: Min." }, "deposit rate": { row: "Savings Deps.: Minimum NC" } },
   },
   {
     provider: "ECCB", table: "selected-tourism-statistics", title: "Selected Tourism Statistics",
     freqs: ["a", "q", "m"], geographies: 9, sampleRow: "Total Visitor Arrivals",
-    topics: ["tourism", "visitors", "arrivals", "cruise", "stayover"],
+    topics: ["tourism", "tourist", "visitors", "arrivals", "cruise", "stayover", "stay over"],
+    rows: { "cruise": { row: "Cruise Ship Passengers" }, "stayover": { row: "Stay-Over Arrivals" }, "stay over": { row: "Stay-Over Arrivals" } },
   },
   // Added 2026-11-03 (A-061). The three national-accounts tables are 2018
   // base-year and cover six geographies: Grenada, St Kitts and Nevis and the
@@ -810,11 +1046,13 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
     provider: "ECCB", table: "balance-of-payments", title: "Balance of Payments (Analytic Presentation)",
     freqs: ["a"], geographies: 9, sampleRow: "Current Account as % of GDP",
     topics: ["balance of payments", "current account", "bop", "exports", "imports", "external balance"],
+    rows: { "exports": { row: "Goods and Services Credit (Exports)" }, "imports": { row: "Goods and Services Debit (Imports)" } },
   },
   {
     provider: "ECCB", table: "international-investment-position", title: "International Investment Position (Summary)",
     freqs: ["a"], geographies: 9, sampleRow: "Net International Investment Position",
-    topics: ["international investment position", "iip", "external assets", "external liabilities", "foreign investment"],
+    topics: ["international investment position", "iip", "external assets", "external liabilities", "foreign investment", "reserves", "international reserves", "foreign reserves"],
+    rows: { "reserves": { row: "Reserve assets" }, "international reserves": { row: "Reserve assets" }, "foreign reserves": { row: "Reserve assets" } },
   },
   {
     // Each source row publishes as six series, one per direction and partner,
@@ -827,7 +1065,11 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
   {
     provider: "ECCB", table: "trade-by-sitc", title: "Trade Statistics by SITC",
     freqs: ["a", "q", "m"], geographies: 9, sampleRow: "Trade Balance",
-    topics: ["trade", "trade balance", "merchandise trade", "exports", "imports", "re-exports", "sitc"],
+    topics: ["trade", "trade balance", "merchandise trade", "exports", "imports", "re-exports", "domestic exports", "sitc"],
+    rows: {
+      "exports": { row: "Total Exports" }, "imports": { row: "Total Imports" },
+      "re-exports": { row: "Re-Exports" }, "domestic exports": { row: "Domestic Exports" },
+    },
   },
   {
     provider: "ECCB", table: "real-effective-exchange-rate", title: "Real Effective Exchange Rate Index",
@@ -851,13 +1093,15 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
     provider: "CBB", table: "balance-of-payments-reports", title: "Balance of Payments (BOP)",
     sheets: ["standard-summary","financial-account-balances","net-acquision-of-assets","net-incurrence-of-liabilities","financial-account-summary","other-services","primary-income","secondary-income","transport","current-account","analytical-summary","capital-account","travel","government-nie"],
     sampleRow: "1. CURRENT ACCOUNT",
-    topics: ["balance of payments","bop","current account","capital account","trade balance"],
+    topics: ["balance of payments","bop","current account","capital account"],
+    rows: { "capital account": { sheet: "capital-account", row: "Capital Account Balance" } },
   },
   {
     provider: "CBB", table: "commercial-banks-deposit-liabilities", title: "Loan Assets And Deposit Liability",
     sheets: ["bankdeptot","cudeposits","partiiideptot","bankloantot","culoans","partiiiloantot"],
-    sampleRow: "Central Bank",
+    sampleRow: "Total  Deposits",
     topics: ["deposit liabilities","commercial banks","loan assets","bank deposits"],
+    rows: { "loan assets": { sheet: "bankloantot", row: "Total Loans" } },
   },
   {
     provider: "CBB", table: "commercial-banks-provisional-deposit-liabilities", title: "Commercial Banks' Provisional Deposit Liabilities",
@@ -870,24 +1114,34 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
     sheets: ["dcs-broadmoney","dcs-domestic-claims-expanded"],
     sampleRow: "Claims on Non Residents",
     topics: ["depository corporations","broad money","domestic claims","money supply"],
+    rows: {
+      "broad money": { sheet: "dcs-broadmoney", row: "Total Broad Money" },
+      "money supply": { sheet: "dcs-broadmoney", row: "Total Broad Money" },
+      "domestic claims": { sheet: "dcs-broadmoney", row: "DOMESTIC CLAIMS: Total" },
+    },
   },
   {
     provider: "CBB", table: "exchange-rates-cbob", title: "Exchange Rates",
     sheets: ["e3","e4"],
-    sampleRow: "Stg",
+    sampleRow: "US$",
     topics: ["exchange rate","currency","fx","barbados dollar"],
   },
   {
     provider: "CBB", table: "financial-soundness-indicators", title: "Core Financial Soundness Indicators for Deposit Takers",
     sheets: ["core-fis-for-deposit-takers"],
     sampleRow: "Regulatory capital to risk-weighted assets",
-    topics: ["financial soundness","capital adequacy","fsi","deposit takers","bank stability"],
+    topics: ["financial soundness","capital adequacy","fsi","deposit takers","bank stability","nonperforming loans","non-performing loans"],
+    rows: {
+      "nonperforming loans": { sheet: "core-fis-for-deposit-takers", row: "Nonperforming loans to total gross loans" },
+      "non-performing loans": { sheet: "core-fis-for-deposit-takers", row: "Nonperforming loans to total gross loans" },
+    },
   },
   {
     provider: "CBB", table: "gross-domestic-product", title: "Gross Domestic Product (GDP)",
     sheets: ["real-gdp-2016-prices","real-gdp-2010-prices"],
-    sampleRow: "Agriculture and Fishing",
+    sampleRow: "Gross Domestic Product at Constant Prices",
     topics: ["gdp","growth","output","sectors","real gdp"],
+    rows: { "sectors": { sheet: "real-gdp-2016-prices", row: "Agriculture and Fishing" } },
   },
   {
     provider: "CBB", table: "index-of-industrial-production", title: "Index of Industrial Production",
@@ -900,24 +1154,46 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
     sheets: ["inflation","jul2001-eop-rw","jul2018-avg-rw","jul2018-eop-rw","jul2001-avg-rw","jul2001-eop","may1994-eop","jul2001-avg","mar1980-avg","mar1980-eop","may1994-avg","oct1965-avg","oct1965-eop"],
     sampleRow: "12 MONTH MOVING AVERAGE[4]",
     topics: ["inflation","retail price index","rpi","prices","cost of living"],
+    rows: { "retail price index": { sheet: "jul2018-eop-rw", row: "All Items" }, "rpi": { sheet: "jul2018-eop-rw", row: "All Items" } },
   },
   {
     provider: "CBB", table: "interest-rates", title: "Selected Interest Rates, Comparative Treasury Bill Rates and Bank Rates",
     sheets: ["e1","e2"],
-    sampleRow: "Deposits: Savings",
+    sampleRow: "Loans: Weighted Average: Total Loans",
     topics: ["interest rate","treasury bill","bank rate","lending rate","deposit rate"],
+    rows: {
+      "treasury bill": { sheet: "e2", row: "Treasury Bill Rate - Barbados*" },
+      "bank rate": { sheet: "e2", row: "Bank Rate - Barbados" },
+      "deposit rate": { sheet: "e1", row: "Deposits: Weighted Average" },
+    },
   },
   {
     provider: "CBB", table: "international-reserves", title: "Monetary Base and Net Domestic Assets",
     sheets: ["nda","internationalreserves"],
     sampleRow: "NIR",
-    topics: ["international reserves","foreign reserves","monetary base","net domestic assets"],
+    topics: ["international reserves","foreign reserves","monetary base","net domestic assets","reserves","net international reserves"],
+    rows: {
+      "net international reserves": { sheet: "internationalreserves", row: "NET INTL RESERVES: NET INTL RESERVES" },
+      "international reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "foreign reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "reserves": { sheet: "internationalreserves", row: "GROSS INTL RESERVES: GROSS INTL RESERVES" },
+      "monetary base": { sheet: "nda", row: "MB" },
+      "net domestic assets": { sheet: "nda", row: "NDA" },
+    },
   },
   {
     provider: "CBB", table: "labour-statistics", title: "Labour Statistics",
-    sheets: ["table-i5d","table-i5b","table-i5f","table-i5","table-i5c2","table-i5a","table-i5c1","table-i5e"],
-    sampleRow: "Employer",
-    topics: ["labour","labor","unemployment","employment","jobs","wages"],
+    // table-i5 is put first by hand: it holds the headline rates.
+    sheets: ["table-i5","table-i5d","table-i5b","table-i5f","table-i5c2","table-i5a","table-i5c1","table-i5e"],
+    sampleRow: "Unemployment Rates (%)",
+    topics: ["labour","labor","unemployment","employment","jobs","labour force","labor force"],
+    rows: {
+      "unemployment": { sheet: "table-i5", row: "Unemployment Rates (%)" },
+      "labour force": { sheet: "table-i5", row: "Total Labour Force (000)" },
+      "labor force": { sheet: "table-i5", row: "Total Labour Force (000)" },
+      "employment": { sheet: "table-i5", row: "No. of Persons Employed (000)" },
+      "jobs": { sheet: "table-i5", row: "No. of Persons Employed (000)" },
+    },
   },
   {
     provider: "CBB", table: "statistics", title: "Investments (Provisional)",
@@ -934,14 +1210,28 @@ export const CARIBSTAT_CATALOGUE: CaribstatTable[] = [
   {
     provider: "CBB", table: "tourism", title: "Long Stay & Cruise Arrivals",
     sheets: ["h1-processing"],
-    sampleRow: "U.S.A",
-    topics: ["tourism","arrivals","visitors","cruise","long stay"],
+    sampleRow: "Total Long-Stay Arrivals: Total",
+    topics: ["tourism","tourist","arrivals","visitors","cruise","long stay"],
+    rows: { "cruise": { sheet: "h1-processing", row: "Passenger Arrivals/Intransits" } },
   },
   {
     provider: "CBB", table: "trade-in-goods-barbados", title: "Trade in Goods",
-    sheets: ["g2b","g3b","g4b","g1a","g2a","g3a","g4a","g1"],
-    sampleRow: "FOOD AND BEVERAGES: Sugar",
-    topics: ["trade in goods","imports","exports","re-exports","merchandise trade"],
+    // g1 is put first by hand: it holds the totals.
+    sheets: ["g1","g2b","g3b","g4b","g1a","g2a","g3a","g4a"],
+    sampleRow: "Balance of Visible Trade",
+    topics: ["trade in goods","imports","sugar","rum","molasses","sugar exports","rum exports","molasses exports","exports","re-exports","domestic exports","merchandise trade","trade balance"],
+    rows: {
+      "imports": { sheet: "g1", row: "Imports (CIF)" },
+      "sugar": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Sugar" },
+      "rum": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Rum" },
+      "molasses": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Molasses" },
+      "sugar exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Sugar" },
+      "rum exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Rum" },
+      "molasses exports": { sheet: "g2b", row: "Domestic exports: FOOD AND BEVERAGES: Molasses" },
+      "exports": { sheet: "g1", row: "Exports (FOB): Total" },
+      "re-exports": { sheet: "g1", row: "Exports (FOB): Re-Exports" },
+      "domestic exports": { sheet: "g1", row: "Exports (FOB): Domestic" },
+    },
   },
 ];
 
@@ -962,7 +1252,8 @@ export const ECCB_GEOGRAPHIES: Record<string, string> = {
  * "eccb", "oecs") read as the union aggregate. A bare "currency union" does
  * not: it named the euro area. A three-letter code counts only in a query
  * that already reads as Caribbean, because GRD is also the drachma, VCT a
- * UK trust and MSR the EU carbon reserve. A second review, 2026-11-03.
+ * UK trust and MSR the EU carbon reserve. XCU names nothing else and always
+ * counts. A second review, 2026-11-03.
  */
 const ECCB_GEOGRAPHY_WORDS: Array<[string, RegExp]> = [
   ["AIA", /\b(anguill(a|ans?|ians?))\b/g],
@@ -973,7 +1264,7 @@ const ECCB_GEOGRAPHY_WORDS: Array<[string, RegExp]> = [
   ["LCA", /\b(lucia|lucians?)\b/g],
   ["MSR", /\b(montserrat|montserratians?)\b/g],
   ["VCT", /\b(vincent|vincentians?|grenadines)\b/g],
-  ["XCU", /\b(eccu|eastern caribbean|eccb|oecs)\b/g],
+  ["XCU", /\b(eccu|xcu|eastern caribbean|eccb|oecs)\b/g],
 ];
 
 /**
@@ -1031,9 +1322,13 @@ export function searchCaribstat(query: string, limit = 4): Array<{
   // One reading of the query for both questions. A substring test here once
   // took "dominican republic" for Dominica while the geography test did not,
   // and the gap sent Anguilla's figures. Review of 2026-11-03.
-  const words = queryWords(q);
+  // "import", "imported" and "importing" all ask about imports.
+  const words = queryWords(q).replace(/\bimport(ed|ing|ers?|ation|ations)?\b/g, "imports");
   const w = words.trim();
   if (!w) return [];
+  // An export row never answers an import question.
+  const importing = /\bimports\b/.test(words);
+  const isExport = (row: string) => importing && /\bexports?\b/i.test(row);
   const caribbeanIntent = named.length > 0 || /\bcaribbean\b/.test(words) || BARBADOS_WORDS.test(words);
   // Barbados is not an ECCB member. A Barbados query that names no ECCB
   // geography gets the Central Bank of Barbados tables only, never an
@@ -1058,13 +1353,24 @@ export function searchCaribstat(query: string, limit = 4): Array<{
       iso3 = covered[0] ?? "AIA";
     }
     let score = 0;
-    for (const t of e.topics) {
+    let best: { row: string; sheet?: string } | undefined;
+    let bestWords = 0;
+    const mapped = Object.keys(e.rows ?? {});
+    for (const t of [...mapped, ...e.topics.filter((x) => !mapped.includes(x))]) {
+      if (isExport(e.rows?.[t]?.row ?? "")) continue;
       // Topics and titles read the same normalised words as the geography
       // test, so "grenada_exchange_rate" scores like "grenada exchange rate".
       const tw = queryWords(t).trim();
       // Whole words, plural allowed: "pay" must not score inside "payments".
       // queryWords leaves only [a-z0-9. ], so "." is the one character to escape.
-      if (tw && new RegExp(`\\b${tw.replace(/\./g, "\\.")}s?\\b`).test(words)) score += t.split(" ").length * 2;
+      if (tw && new RegExp(`\\b${tw.replace(/\./g, "\\.")}s?\\b`).test(words)) {
+        score += t.split(" ").length * 2;
+        const n = tw.split(" ").length;
+        if (n > bestWords) {
+          bestWords = n;
+          best = e.rows?.[t];
+        }
+      }
     }
     // The query names the table only when it holds the whole title. Any
     // substring let "inflation" or "debt" alone past the intent gate.
@@ -1076,14 +1382,19 @@ export function searchCaribstat(query: string, limit = 4): Array<{
     if (score > 0 && !caribbeanIntent && !namesTable) continue;
     if (score === 0 && caribbeanIntent) score = 1;
     if (score === 0) continue;
+    // Trade in Services holds each service once in each direction.
+    const row = (best?.row ?? e.sampleRow).replace(/: Exports:/, importing ? ": Imports:" : "$&");
+    if (isExport(row)) continue;
     const id = e.provider === "ECCB"
       ? `caribstat/ECCB/${e.table}/${iso3}.${e.freqs?.[0] ?? "a"}`
-      : `caribstat/CBB/${e.table}/${e.sheets?.[0]}`;
+      : `caribstat/CBB/${e.table}/${best?.sheet ?? e.sheets?.[0]}`;
     out.push({
-      entry: e, iso3, id, score,
+      // The row that answers the query travels as sampleRow, so every caller
+      // that prints a row prints the right one.
+      entry: { ...e, sampleRow: row }, iso3, id, score,
       why: e.provider === "ECCB"
         ? `${e.title}, ${e.geographies} ECCB geographies${e.withheld?.length ? ` (not ${e.withheld.join(", ")})` : ""}, ${(e.freqs ?? []).join("/")}`
-        : `${e.title}, Barbados, ${(e.sheets ?? []).length} sheet(s)`,
+        : `${e.title}, Barbados, sheets: ${(e.sheets ?? []).join(", ")}`,
     });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, limit)

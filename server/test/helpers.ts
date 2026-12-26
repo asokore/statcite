@@ -28,6 +28,8 @@ const routes: Route[] = [
   { test: (u) => u.includes("api.db.nomics.world") && u.includes("/search"), body: () => fixture("dbnomics-search") },
   { test: (u) => u.includes("api.db.nomics.world") && u.includes("BRB.NGDP_RPCH"), body: () => fixture("dbnomics-series") },
   { test: (u) => isDataMapperMetadataUrl(u), body: () => STANDARD_DM_METADATA },
+  // Asked only where the World Bank has no inflation figure. A test fixture, not IMF data.
+  { test: (u) => isDataMapperValuesUrl(u, DM_CODES.inflation_cpi), body: () => dmValuesBody(DM_CODES.inflation_cpi, { BRB: { "2024": 1.4, "2031": 2.0 } }) },
   {
     test: (u) => isDataMapperValuesUrl(u, DM_CODES.govt_debt_gdp),
     body: () =>

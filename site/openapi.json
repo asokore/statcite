@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "StatCite API",
-    "version": "1.18.1",
+    "version": "1.19.0",
     "description": "Official economic statistics with full citations, built for AI agents. Every numeric response includes a citation object (source, dataset, series_id, source_url, license, attribution, retrieved_at, citation_text). Free, no auth, read-only. MCP endpoint at https://statcite.com/mcp.",
     "contact": {
       "email": "hello@statcite.com",
@@ -268,7 +268,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Required for worldbank/* ids. Not used by caribstat/* ids, which carry their geography in the id."
+            "description": "Required for worldbank/* and imf/* ids. For caribstat/* ids and IMF WEO ids on DBnomics, which carry their geography in the id, a different country is refused. For other dbnomics/* ids it is not applied, and a note says so."
           },
           {
             "name": "row",
@@ -353,6 +353,7 @@
       "get": {
         "operationId": "searchIndicators",
         "summary": "Search indicators and datasets by topic",
+        "description": "A note appears when no curated indicator covers the topic, or when the list is cut.",
         "parameters": [
           {
             "name": "q",
@@ -485,7 +486,7 @@
                       "items": {
                         "type": "object",
                         "properties": {
-                          "key": {
+                          "indicator": {
                             "type": "string"
                           },
                           "label": {
@@ -524,6 +525,28 @@
                     },
                     "fallback_used": {
                       "type": "boolean"
+                    },
+                    "fallback_indicators": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Present with fallback_used: the indicators served from a fallback source."
+                    },
+                    "sources_unavailable": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "description": "Present when a source failed in a way that may recover, so some indicators may be absent."
                     }
                   }
                 }
@@ -595,14 +618,16 @@
             "name": "tolerance_abs",
             "in": "query",
             "schema": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0
             }
           },
           {
             "name": "tolerance_pct",
             "in": "query",
             "schema": {
-              "type": "number"
+              "type": "number",
+              "minimum": 0
             }
           },
           {
@@ -612,7 +637,7 @@
             "schema": {
               "type": "boolean"
             },
-            "description": "Never verify against a fallback source, and return an error instead. A stored copy of the primary itself can still be used, marked stored_copy. Without strict_source, a verify served from a transient-failure fallback returns cannot_verify, with the fallback value as indicative. A fallback for a series the primary source permanently lacks is judged normally, with disclosure."
+            "description": "Never verify against a fallback source. If the primary source fails the answer is an error, and a year it has no figure for is cannot_verify. A stored copy of the primary itself can still be used, marked stored_copy. Without strict_source, a verify served from a transient-failure fallback returns cannot_verify, with the fallback value as indicative. A fallback for a series the primary source permanently lacks, or for a year the World Bank has no figure for, is judged normally, with disclosure."
           },
           {
             "name": "as_of",
@@ -696,10 +721,12 @@
                         },
                         "tolerance_abs": {
                           "type": "number",
+                          "minimum": 0,
                           "description": "Optional absolute tolerance in series units"
                         },
                         "tolerance_pct": {
                           "type": "number",
+                          "minimum": 0,
                           "description": "Optional relative tolerance in percent"
                         },
                         "as_of": {
@@ -712,7 +739,7 @@
                   },
                   "strict_source": {
                     "type": "boolean",
-                    "description": "Apply reproducibility mode to every claim in the batch: never verify against a fallback source, and let such claims error in place. Without it, a claim served from a transient-failure fallback returns cannot_verify with the fallback value as indicative."
+                    "description": "Apply reproducibility mode to every claim in the batch: never verify against a fallback source. A claim whose primary source fails errors in place, and a year that source has no figure for is cannot_verify. Without it, a claim served from a transient-failure fallback returns cannot_verify with the fallback value as indicative, and a year the World Bank has no figure for is judged against the IMF's, with disclosure."
                   }
                 },
                 "additionalProperties": false
@@ -768,13 +795,22 @@
                           },
                           "error": {
                             "type": "string"
+                          },
+                          "code": {
+                            "type": "string",
+                            "description": "With ok false: the same machine-readable code as Error.error.code."
+                          },
+                          "details": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "With ok false: structured context, when there is any."
                           }
                         }
                       }
                     },
                     "note": {
                       "type": "string",
-                      "description": "Present when some claims were verified against IMF WEO/Fiscal Monitor projections rather than outturns"
+                      "description": "Present when some claims were verified against IMF WEO/Fiscal Monitor projections, or against periods the ECCB shades as future data, rather than settled figures"
                     }
                   }
                 }
@@ -1005,11 +1041,11 @@
                       "type": "string",
                       "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?$",
                       "not": { "const": "0" },
-                      "description": "The rate as a decimal string, in the same direction: units of to for one unit of from. Never \"0\", and never a sign, exponent or trailing zero. On a direct ECB rate it is the upstream figure written out in plain notation, with the digits of its shortest round-trip form. On a computed rate (an annual average, a peg or a USD bridge) it is the exact result of the figures as received, rounded once, half to even, to 12 significant digits or 8 places, whichever keeps more. A World Bank leg enters as 1 dollar over the published units per dollar. Absent when a figure it needs is missing, infinite, or zero or less."
+                      "description": "The rate as a decimal string, in the same direction: units of to for one unit of from. Never \"0\", and never a sign, exponent or trailing zero. On a direct ECB rate it is the upstream figure written out in plain notation, with the digits of its shortest round-trip form. On a computed rate (an annual average, a peg or a USD bridge) it is the exact result of the figures as received, rounded once, half to even, to 12 significant digits or 8 places, whichever keeps more. A World Bank leg enters as 1 dollar over the published units per dollar. SLL is the published figure times 1,000, because the World Bank series is in SLE. Absent when a figure it needs is missing, infinite, or zero or less."
                     },
                     "rate_date": {
                       "type": "string",
-                      "description": "The period the rate comes from. On a USD-bridged cross rate the two legs can be dated differently, and this is the STALEST of them: a cross rate is only as current as its oldest leg."
+                      "description": "The period the rate comes from. With no date, a bridged rate that needs an annual average takes both sides from the latest year they share, and this is that year. Where the two legs still carry different dates, it is the earlier one."
                     },
                     "legs": {
                       "type": "array",
@@ -1021,7 +1057,7 @@
                           "kind": {
                             "type": "string",
                             "enum": ["identity", "peg", "ecb", "wb"],
-                            "description": "identity: the US dollar itself. peg: a legal fixed peg. ecb: an ECB daily reference rate. wb: a World Bank annual average."
+                            "description": "identity: the US dollar itself. peg: a legal fixed peg. ecb: an ECB daily reference rate, over the fixed euro conversion rate for a currency the euro has replaced. wb: a World Bank annual average."
                           },
                           "usd_per_unit": { "type": "number" },
                           "period": { "type": ["string", "null"] },
@@ -1045,7 +1081,7 @@
                     "precision": {
                       "type": "string",
                       "enum": ["daily", "annual_average", "mixed", "fixed_peg"],
-                      "description": "daily: ECB reference rates only. annual_average: at least one World Bank annual-average leg. mixed: an ECB daily leg with an annual-average or legal-peg leg. fixed_peg: every leg is USD or a legal fixed peg, so the conversion is exact."
+                      "description": "daily: ECB reference rates only, or one scaled by a fixed euro conversion rate. annual_average: an average of ECB daily rates over a year, or at least one World Bank annual-average leg. mixed: an ECB daily leg with an annual-average or legal-peg leg. fixed_peg: every leg is USD, a legal fixed peg or a fixed euro conversion rate, so the conversion is exact."
                     },
                     "citations": {
                       "type": "array",
@@ -1355,7 +1391,7 @@
                     },
                     "upstreams": {
                       "type": "object",
-                      "description": "Per-upstream probe results: ok flag and probe latency in ms.",
+                      "description": "Per-upstream probe results: ok flag, probe latency in ms (null when answered from this server's memory) and cached. A reply from Cloudflare's cache shows a very small ms with cached:false.",
                       "additionalProperties": {
                         "type": "object",
                         "properties": {
@@ -1363,7 +1399,14 @@
                             "type": "boolean"
                           },
                           "ms": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "description": "Probe latency. Null when the probe was served from cache."
+                          },
+                          "cached": {
+                            "type": "boolean"
                           }
                         }
                       }
@@ -1497,7 +1540,10 @@
             }
           },
           "unit": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "frequency": {
             "type": "string"
@@ -1680,11 +1726,76 @@
           },
           "fallback_used": {
             "type": "boolean",
-            "description": "Present and true when the official value came from a fallback source because the primary failed. A transient primary failure demotes the verdict to cannot_verify with the fallback value reported as indicative (a substitute source can differ by definition or vintage far beyond the verdict bands, and the primary may recover and serve a different number); when the primary permanently lacks the series/country, the fallback is the stable serving source and the verdict is judged normally with disclosure. Absent otherwise."
+            "description": "Present and true when the official value came from a fallback source because the primary failed or has no figure for the claimed year. A transient primary failure demotes the verdict to cannot_verify with the fallback value reported as indicative (a substitute source can differ by definition or vintage far beyond the verdict bands, and the primary may recover and serve a different number); when the primary permanently lacks the series/country, or the World Bank has no figure for the claimed year, the fallback is the serving source and the verdict is judged normally with disclosure. Absent otherwise."
           },
           "stored_copy": {
             "type": "boolean",
             "description": "Present and true when the source did not answer and the claim was judged against the last copy StatCite read from it, at most seven days old. The explanation says so and citation.retrieved_at is the day it was read. Absent otherwise."
+          },
+          "source_unavailable": {
+            "type": "boolean",
+            "description": "Present and true on a cannot_verify where the World Bank has no figure for the claimed year and the IMF, which may have one, did not answer. Retry shortly. Such an answer is served no-store. Absent otherwise."
+          },
+          "revision_check": {
+            "type": "object",
+            "description": "On a mismatch for an indicator with dated IMF WEO editions: the claim compared with the previous edition. Absent otherwise.",
+            "required": [
+              "status",
+              "next_edition_expected"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "checked",
+                  "unavailable"
+                ]
+              },
+              "previous_edition": {
+                "type": "string"
+              },
+              "previous_value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "matches_previous_vintage": {
+                "type": "boolean"
+              },
+              "next_edition_expected": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "not_verified_because": {
+            "type": "string",
+            "enum": [
+              "no_published_data"
+            ],
+            "description": "Present when no source that was asked publishes the claimed series for this economy and related figures are shown instead. Under strict_source only the primary source is asked."
+          },
+          "related_series": {
+            "type": "array",
+            "description": "Present with not_verified_because: related series on a different measure.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "publisher": {
+            "type": "string",
+            "description": "With not_verified_because: who publishes the related series."
           },
           "as_of": {
             "type": "object",

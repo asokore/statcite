@@ -20,7 +20,7 @@
 // A static table, so the default path makes no extra request. Re-read it when
 // a new dated edition is added to IMF_VINTAGE_FLOWS.
 
-type Subject = "fiscal" | "growth" | "current_account";
+type Subject = "fiscal" | "growth" | "current_account" | "inflation";
 
 interface YearBasis {
   /** "end": the label is the year the fiscal year ends in, FY(t-1/t) = CY(t).
@@ -35,6 +35,7 @@ const F = ["fiscal"] as const;
 const FG = ["fiscal", "growth"] as const;
 const FC = ["fiscal", "current_account"] as const;
 const FGC = ["fiscal", "growth", "current_account"] as const;
+const FGCI = ["fiscal", "growth", "current_account", "inflation"] as const;
 
 const JUL = "July to June";
 const APR = "April to March";
@@ -42,34 +43,34 @@ const OCT = "October to September";
 const AUG = "August to July";
 
 export const IMF_YEAR_BASIS: Readonly<Record<string, YearBasis>> = {
-  BGD: { labelled: "end", months: JUL, subjects: FGC },
+  BGD: { labelled: "end", months: JUL, subjects: FGCI },
   BHS: { labelled: "end", months: JUL, subjects: F },
   BRB: { labelled: "end", months: APR, subjects: F },
   BTN: { labelled: "end", months: JUL, subjects: FC },
   BWA: { labelled: "start", months: APR, subjects: F },
   DMA: { labelled: "start", months: JUL, subjects: F },
-  EGY: { labelled: "end", months: JUL, subjects: FGC },
+  EGY: { labelled: "end", months: JUL, subjects: FGCI },
   ETH: { labelled: "end", months: JUL, subjects: FGC },
   FJI: { labelled: "start", months: AUG, subjects: F },
-  FSM: { labelled: "end", months: OCT, subjects: FGC },
-  HTI: { labelled: "end", months: OCT, subjects: FGC },
-  IND: { labelled: "start", months: APR, subjects: FGC },
-  IRN: { labelled: "start", months: "21 March to 20 March", subjects: FGC },
+  FSM: { labelled: "end", months: OCT, subjects: FGCI },
+  HTI: { labelled: "end", months: OCT, subjects: FGCI },
+  IND: { labelled: "start", months: APR, subjects: FGCI },
+  IRN: { labelled: "start", months: "21 March to 20 March", subjects: FGCI },
   JAM: { labelled: "start", months: APR, subjects: F },
   LCA: { labelled: "end", months: APR, subjects: F },
   LSO: { labelled: "start", months: APR, subjects: FGC },
-  MHL: { labelled: "end", months: OCT, subjects: FGC },
-  MMR: { labelled: "end", subjects: FGC },
+  MHL: { labelled: "end", months: OCT, subjects: FGCI },
+  MMR: { labelled: "end", subjects: FGCI },
   MUS: { labelled: "start", months: JUL, subjects: F },
-  NPL: { labelled: "end", months: AUG, subjects: FGC },
-  NRU: { labelled: "end", months: JUL, subjects: FGC },
-  PAK: { labelled: "end", months: JUL, subjects: FGC },
-  PLW: { labelled: "end", months: OCT, subjects: FGC },
+  NPL: { labelled: "end", months: AUG, subjects: FGCI },
+  NRU: { labelled: "end", months: JUL, subjects: FGCI },
+  PAK: { labelled: "end", months: JUL, subjects: FGCI },
+  PLW: { labelled: "end", months: OCT, subjects: FGCI },
   PRI: { labelled: "end", months: JUL, subjects: FG },
   SWZ: { labelled: "start", months: APR, subjects: F },
-  TON: { labelled: "end", months: JUL, subjects: FGC },
+  TON: { labelled: "end", months: JUL, subjects: FGCI },
   TTO: { labelled: "end", months: OCT, subjects: F },
-  WSM: { labelled: "end", months: JUL, subjects: FGC },
+  WSM: { labelled: "end", months: JUL, subjects: FGCI },
 };
 
 const SUBJECTS: Readonly<Record<string, Subject>> = {
@@ -80,12 +81,14 @@ const SUBJECTS: Readonly<Record<string, Subject>> = {
   GGR_G01_GDP_PT: "fiscal",
   G_X_G01_GDP_PT: "fiscal",
   NGDP_RPCH: "growth",
+  PCPIPCH: "inflation",
   BCA_NGDPD: "current_account",
 };
 
 const SUBJECT_WORDS: Readonly<Record<Subject, string>> = {
   fiscal: "fiscal data",
   growth: "GDP growth",
+  inflation: "inflation",
   current_account: "current account data",
 };
 

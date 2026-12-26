@@ -5,7 +5,7 @@ import { citeCtx } from "./types.ts";
 import { storedCopyNote } from "./copies.ts";
 import type { Citation, Ctx, ErrorCode, IndicatorDef, Observation, SeriesResult } from "./types.ts";
 import { ToolError, bankFutureNote, isBankFutureNote, nowIso } from "./types.ts";
-import { integratedTerritoryNote, INTEGRATED_TERRITORIES, resolveCountry, suggestCountries, type Country } from "./countries.ts";
+import { countryInText, integratedTerritoryNote, INTEGRATED_TERRITORIES, resolveCountry, suggestCountries, type Country } from "./countries.ts";
 import { getIndicatorDef, searchIndicatorDefs, INDICATORS } from "./indicators.ts";
 import { applyTransform, filterPeriodRange, type Transform } from "./transforms.ts";
 import { fetchWbSeries } from "../adapters/worldbank.ts";
@@ -13,7 +13,7 @@ import { fetchDbnomicsSeries, searchDbnomicsDatasets } from "../adapters/dbnomic
 import { fetchFredSeries, fredAvailable } from "../adapters/fred.ts";
 import { fetchDataMapperSeries, fetchDataMapperMetadata, computeBoundaryYear, parseEditionLabel } from "../adapters/datamapper.ts";
 import { worldBankCitation, dbnomicsCitation, fredCitation, imfDataMapperCitation, sdmxCitation, caribstatCitation } from "./citations.ts";
-import { fetchSdmxSeries, BIS_POLICY_RATE_AREAS } from "../adapters/sdmx.ts";
+import { fetchSdmxSeries, BIS_POLICY_RATE_AREAS, SDMX_RECENT } from "../adapters/sdmx.ts";
 import { fetchBankReviews, fetchCaribstatSeries, inferFrequency, reviewNotice, searchCaribstat, searchUnctadGap, CARIBSTAT_ENABLED } from "../adapters/caribstat.ts";
 import { copyFallsShort, isTransientUpstreamError, NoSeriesForKeyError, UpstreamError, hostStateOf } from "./upstream.ts";
 import { eccbRelated } from "./eccb-related.ts";
@@ -61,6 +61,9 @@ export interface SeriesOpts {
    * passed over as the outage it is, so the next source is asked instead. A live
    * series is never judged by this: what it lacks, the source does not publish. */
   needs?: (obs: Observation[]) => boolean;
+  /** The period `needs` looks for. Where a source is first read for its recent
+   * months only, this says whether an older read could hold it. */
+  period?: string;
   /** An extra the caller can do without, such as the previous edition behind a
    * mismatch: no stored copy, and no request to a source that has failed out.
    * Only previousEditionObservations sets it, because an IMF result read this
@@ -97,7 +100,45 @@ function lastOutturnPeriod(obs: Observation[]): string | undefined {
   return (nonNull.filter((o) => !/projection/i.test(o.note ?? "")).at(-1) ?? nonNull.at(-1))?.period;
 }
 
-function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
+/** How the note on a window that came back short begins. getIndicatorCore adds
+ * the other listed sources to it. */
+const SHORT_WINDOW = "You asked for years up to ";
+
+/** Said when the caller named an end year and the values stop before it. Not for a
+ * latest_only request, and not where `needs` is set, because then StatCite chose
+ * the window and not the caller. */
+function shortWindowNote(result: SeriesResult, served: Observation[], opts: SeriesOpts): string | undefined {
+  if (!opts.end || opts.limit === 1 || opts.needs) return undefined;
+  const last = served.filter((o) => o.value != null).at(-1)?.period;
+  if (!last || Number(last.slice(0, 4)) >= Number(opts.end)) return undefined;
+  // Nulls or a transform can end the window early while the source goes on.
+  const isSourceEnd = result.observations.filter((o) => o.value != null).at(-1)?.period === last;
+  const where = !isSourceEnd ? "in that range" : result.stored_copy ? "in the stored copy" : "from this source";
+  return `${SHORT_WINDOW}${opts.end}. The last value ${where} is ${last}.`;
+}
+
+/** How the note on a list that was cut begins. compareSources leaves it out,
+ * because it shows one value and no list. */
+export const HELD_BACK = "Only the last ";
+
+/** Said when the row limit cut the list. It names the first period held back and
+ * the end_year that reaches the rest, with the start year left as it was. `more`
+ * means the source may hold periods before the first one read. */
+function heldBackNote(obs: Observation[], limit: number, more: boolean): string {
+  const shown = obs[obs.length - limit].period;
+  const lastHeld = obs[obs.length - limit - 1].period.slice(0, 4);
+  const note = more
+    ? `${HELD_BACK}${limit} periods are shown, from ${shown}. The first one held back is ${obs[0].period} or earlier.`
+    : `${HELD_BACK}${limit} of ${obs.length} periods are shown, from ${shown}. The first one held back is ${obs[0].period}.`;
+  // Years cannot split one year of daily values, so end_year would return these rows again.
+  return obs[obs.length - 1].period.slice(0, 4) === lastHeld
+    ? `${note} They are all at citation.api_url.`
+    : `${note} Ask again with end_year=${lastHeld} to read the earlier ones.`;
+}
+
+/** `recentOnly` means the source was read for its last SDMX_RECENT months, so
+ * where its published range starts is not known. */
+function finishSeries(result: SeriesResult, opts: SeriesOpts, recentOnly = false): SeriesResult {
   const windowed = filterPeriodRange(result.observations, opts.start, opts.end);
   let obs = windowed;
   const transform = opts.transform ?? "none";
@@ -152,7 +193,10 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
     }
     obs = (outturns.length ? outturns : nonNull).slice(-1);
   } else if (opts.limit && opts.limit > 0 && obs.length > opts.limit) {
+    result.notes.push(heldBackNote(obs, opts.limit, recentOnly && !opts.start));
     obs = obs.slice(-opts.limit);
+  } else if (recentOnly && !opts.start && !opts.needs && obs.length) {
+    result.notes.push(`${HELD_BACK}${SDMX_RECENT} months were read, from ${result.observations[0].period}. Ask again with start_year to read any earlier ones.`);
   }
   // Every message below, and a caller's own "no figure for that year", says what
   // the source publishes. A copy cannot say that.
@@ -180,6 +224,7 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
     }
     const availStart = allValued[0].period;
     const availEnd = allValued[allValued.length - 1].period;
+    const available_range = recentOnly ? { end: availEnd } : { start: availStart, end: availEnd };
     // A window that sits INSIDE the published range found only nulls: the
     // source publishes those periods as missing. Telling the caller to adjust
     // the year range to a range that already contains their window sends them
@@ -196,13 +241,13 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
       const near = [before, after].filter(Boolean).map((o) => `${o!.period} (${o!.value})`);
       throw new ToolError(
         `The source publishes ${win} as missing for ${result.series_id}${result.country ? ` (${result.country.name})` : ""}. ` +
-          `This is a gap inside the published range ${availStart}–${availEnd}, not a window outside it.` +
+          `This is a gap inside the published range ${recentOnly ? `that runs to ${availEnd}` : `${availStart}–${availEnd}`}, not a window outside it.` +
           (near.length ? ` Nearest published values: ${near.join(" and ")}.` : ""),
         {
           series_id: result.series_id,
           no_published_data: false,
           gap_in_published_range: true,
-          available_range: { start: availStart, end: availEnd },
+          available_range,
           ...(before ? { nearest_before: before } : {}),
           ...(after ? { nearest_after: after } : {}),
         },
@@ -211,10 +256,12 @@ function finishSeries(result: SeriesResult, opts: SeriesOpts): SeriesResult {
     throw new ToolError(
       `No observations available for ${result.series_id}${result.country ? ` (${result.country.name})` : ""} in the requested window` +
         (opts.start || opts.end ? ` ${opts.start ?? "…"}–${opts.end ?? "…"}` : "") +
-        `. Published data exists for ${availStart}–${availEnd}, adjust the year range.`,
-      { series_id: result.series_id, no_published_data: false, available_range: { start: availStart, end: availEnd } },
+        `. Published data ${recentOnly ? `runs to ${availEnd}` : `exists for ${availStart}–${availEnd}`}, adjust the year range.`,
+      { series_id: result.series_id, no_published_data: false, available_range },
     );
   }
+  const shortNote = shortWindowNote(result, obs, opts);
+  if (shortNote) result.notes.push(shortNote);
   result.observations = obs;
   return result;
 }
@@ -483,6 +530,14 @@ async function indicatorFromFred(ctx: Ctx, def: IndicatorDef, opts: SeriesOpts):
   return finishSeries(result, opts);
 }
 
+/** True when the years asked for start before the months a recent read holds. A
+ * change needs the year before the first period too. */
+function reachesBack(opts: SeriesOpts, now: Date): boolean {
+  if (!opts.start) return Boolean(opts.end);
+  const lead = opts.transform && opts.transform !== "none" ? 12 : 0;
+  return now.getUTCFullYear() * 12 + now.getUTCMonth() - (Number(opts.start) * 12 - lead) >= SDMX_RECENT;
+}
+
 /**
  * Get a registry indicator for a country, using the definition's source order
  * (wb → dbnomics fallback, or dbnomics-primary where defined that way).
@@ -513,7 +568,26 @@ async function indicatorFromSdmx(ctx: Ctx, def: IndicatorDef, country: Country, 
     }
   }
   const key = cfg.key.replace("{ISO2}", areaCode ?? "");
-  const s = await fetchSdmxSeries(cfg.provider, cfg.flow, key, { now: ctx.now ? ctx.now() : undefined, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const read = (full: boolean) =>
+    fetchSdmxSeries(cfg.provider, cfg.flow, key, { full, now: ctx.now ? ctx.now() : undefined, hostState: hostStateOf(ctx), copies: ctx.copies });
+  const back = reachesBack(opts, ctx.now ? ctx.now() : new Date());
+  let s = await read(back);
+  // The recent months may not hold what was asked. The whole history is read for
+  // it only where it could: when what was asked is older than they are, or when
+  // they came from a stored copy, which can stop short of a month since published.
+  let full = back;
+  if (!back && (opts.needs?.(s.observations) === false || !filterPeriodRange(s.observations, opts.start, opts.end).some((o) => o.value != null))) {
+    const first = s.observations.find((o) => o.value != null)?.period;
+    const asked = opts.period ?? opts.start;
+    // A live reply shorter than was asked for is the whole series, and no month
+    // answers a claim about a quarter, so neither is worth a second read.
+    const allThereIs = !s.copiedAt && s.observations.length > 0 && s.observations.length < SDMX_RECENT;
+    const quarterOfMonths = key.startsWith("M.") && /Q/i.test(opts.period ?? "");
+    if (!allThereIs && !quarterOfMonths && (!first || !asked || asked < first || s.copiedAt)) {
+      s = await read(true);
+      full = true;
+    }
+  }
   if (s.observations.length === 0) {
     throw new ToolError(
       `${cfg.provider} publishes no ${def.label} series for ${country.name}. This is a coverage fact at the source, not a lookup failure.`,
@@ -542,6 +616,8 @@ async function indicatorFromSdmx(ctx: Ctx, def: IndicatorDef, country: Country, 
       notes,
     },
     opts,
+    // Fewer than were asked for is all there is.
+    !full && s.observations.length === SDMX_RECENT,
   );
 }
 
@@ -762,6 +838,14 @@ async function getIndicatorCore(ctx: Ctx, key: string, countryInput: string, opt
           result.stale_primary_unqueried = staleNote.unqueried;
           result.notes.push(staleNote.text);
         }
+        const short = result.notes.findIndex((n) => n.startsWith(SHORT_WINDOW));
+        if (short >= 0 && attempts.length > 1) {
+          const call =
+            ctx.surface === "rest"
+              ? `GET /v1/compare?indicator=${def.key}&country=${country.iso3}&period=${opts.end}`
+              : `compare_sources (indicator=${def.key}, country=${country.iso3}, period=${opts.end})`;
+          result.notes[short] += ` '${def.key}' also lists ${attempts.slice(1).map((a) => a.label).join(" and ")}, not queried for this request. Use ${call} to see whether another source has ${opts.end}.`;
+        }
       }
       return result;
     } catch (e) {
@@ -785,13 +869,18 @@ async function getIndicatorCore(ctx: Ctx, key: string, countryInput: string, opt
       }
     }
   }
-  if (opts.strictSource && attempts.length > tried.length) {
+  // Only the primary was asked. Where it said it publishes nothing here, that is an
+  // absence like any other and is handled below. A window miss keeps its own range,
+  // so that neither reads as a source that is down.
+  const strictCut = opts.strictSource === true && attempts.length > tried.length;
+  if (strictCut && !attemptAbsent[0]) {
+    const miss = attemptDetails[0]?.no_published_data === false && attemptDetails[0].available_range ? attemptDetails[0] : {};
     throw new ToolError(
-      `Could not retrieve '${def.key}' for ${country.name} from its primary source (${tried[0].label}): ${errors.join(" | ")}. ` +
+      `Could not retrieve '${def.key}' for ${country.name} from its primary source (${tried[0].label}): ${errors.join(" | ").replace(/\.$/, "")}. ` +
         `strict_source=true prevented fallback to ${attempts[1].label}` +
         (firstErrorWasTransient ? "; the failure looks transient. Retrying this query may succeed, or drop strict_source to accept the fallback source" : "") +
         ".",
-      { indicator: def.key, country: country.iso3, strict_source: true },
+      { ...miss, indicator: def.key, country: country.iso3, strict_source: true },
     );
   }
   // Where every source failed because the place is reported inside a parent
@@ -819,11 +908,16 @@ async function getIndicatorCore(ctx: Ctx, key: string, countryInput: string, opt
     attemptAbsent.every(Boolean);
   if (definitiveAbsence) {
     const labels = tried.map((t) => t.label);
+    const unasked = attempts.slice(1).map((a) => a.label).join(" and ");
+    const nobody = strictCut
+      ? `${labels[0]}, the primary source for '${def.key}', does not publish it for ${country.name}. strict_source=true kept StatCite from asking ${unasked}.`
+      : `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}.`;
+    const strict = strictCut ? { strict_source: true } : {};
     const sources = tried.map((t, i) => ({ source: t.label, no_published_data: true, reason: cleanReason(errors[i]) }));
     const related = eccbRelated(def.key, country.iso3);
     if (related) {
       throw new ToolError(
-        `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. ` +
+        `${nobody} ` +
           `The Eastern Caribbean Central Bank publishes a related series on its own definition: ` +
           related.series.map((s) => `'${s.id}'`).join(" and ") +
           `. ${related.definition} Fetch it with get_series and state that definition when you cite it. It is not substituted here because the measures differ.`,
@@ -837,12 +931,13 @@ async function getIndicatorCore(ctx: Ctx, key: string, countryInput: string, opt
           related_series: related.series,
           definition_note: related.definition,
           sources,
+          ...strict,
         },
       );
     }
     throw new ToolError(
-      `None of the sources for '${def.key}' (${labels.join(", ")}) publishes it for ${country.name}. This is a statement about what those sources publish, not a lookup failure. Some economies are not covered by every series.`,
-      { ...absenceDetails, indicator: def.key, country: country.iso3, no_published_data: true, sources },
+      `${nobody} This is a statement about what ${strictCut ? "that source publishes" : "those sources publish"}, not a lookup failure. Some economies are not covered by every series.`,
+      { ...absenceDetails, indicator: def.key, country: country.iso3, no_published_data: true, sources, ...strict },
       "no_published_data",
     );
   }
@@ -1223,6 +1318,36 @@ export async function previousEditionObservations(
   return (await getIndicatorAtEdition(ctx, def, country, edition, { ...opts, optional: true })).observations;
 }
 
+/** The live DataMapper series, when it is the very edition an `as_of` date asked
+ * for. The IMF opens a dated flow, and DBnomics loads the edition, some time after
+ * the release, and until then no archive holds the current edition although it is
+ * being served live (seen 2026-12-26 for October 2026). Undefined whenever that
+ * cannot be shown from the IMF's own edition label. Fiscal Monitor keys are left
+ * out, because that database carries no WEO edition. Where the edition is the one
+ * current today and the IMF did not answer, the live series would have settled it,
+ * so that is an outage and never a fault in the caller's date. */
+async function currentEditionFromLive(ctx: Ctx, def: IndicatorDef, country: Country, edition: string, opts: SeriesOpts): Promise<SeriesResult | undefined> {
+  if (opts.strictSource || IMF_VINTAGE_FLOWS[edition] || def.datamapper?.[1] !== "WEO") return undefined;
+  let down = false;
+  const live = await indicatorFromDataMapper(ctx, def, country, opts).catch((e: unknown) => {
+    down = isTransientUpstreamError(e);
+    return undefined;
+  });
+  if (live && /edition metadata unavailable/.test(live.citation.dataset)) down = true;
+  if (down && edition === expectedWeoEdition(ctx.now ? ctx.now() : new Date())) {
+    throw new ToolError(
+      `WEO ${edition} is the IMF's current edition. No dated archive of it could be read, and the IMF's live series for '${def.key}' did not answer or did not name its edition. Retry shortly.`,
+      { indicator: def.key, country: country.iso3, edition },
+      "upstream_unavailable",
+    );
+  }
+  if (!live || servedWeoEdition(live) !== edition) return undefined;
+  live.notes.push(
+    `WEO ${edition} is the IMF's current edition, and StatCite could not read a dated archive of it. This is the live series the IMF labels with that edition, rounded to one decimal place.`,
+  );
+  return live;
+}
+
 export async function getIndicatorAsOf(
   ctx: Ctx,
   key: string,
@@ -1251,7 +1376,11 @@ export async function getIndicatorAsOf(
   }
   const country = requireCountry(countryInput);
   const edition = expectedWeoEdition(asOfDate);
-  const result = await getIndicatorAtEdition(ctx, def, country, edition, opts);
+  const result = await getIndicatorAtEdition(ctx, def, country, edition, opts).catch(async (e: unknown) => {
+    const live = await currentEditionFromLive(ctx, def, country, edition, opts);
+    if (live) return live;
+    throw e;
+  });
 
   const isFmPrimary = key === "govt_revenue_gdp" || key === "govt_expenditure_gdp";
   const wbPrimary = Boolean(def.wb) && !DB_PRIMARY.has(key);
@@ -1268,13 +1397,15 @@ export async function getIndicatorAsOf(
     // 2026-08-10, contradicting the citation in the same response).
     historical_source: result.series_id.startsWith("imf-sdmx/")
       ? `IMF WEO ${edition} dated edition (first-party, api.imf.org)`
+      : result.series_id.startsWith("imf/")
+      ? `IMF WEO ${edition} current edition (via the DataMapper API)`
       : `IMF WEO ${edition} dated edition (via DBnomics)`,
     source_changed_for_as_of: wbPrimary || isFmPrimary,
   };
 
   const dateStr = asOfDate.toISOString().slice(0, 10);
   result.notes.push(
-    `Pinned to the WEO:${edition} vintage, resolved conservatively from ${dateStr} using the IMF's April/October publication calendar (month precision, this is historical IMF-vintage verification, not exact release-date resolution). The value reflects that edition and may differ from both earlier vintages and the currently published figure.`,
+    `Pinned to the WEO:${edition} vintage, resolved conservatively from ${dateStr} using the IMF's April/October publication calendar (month precision, this is historical IMF-vintage verification, not exact release-date resolution). The value reflects that edition and may differ from ${result.series_id.startsWith("imf/") ? "earlier vintages." : "both earlier vintages and the currently published figure."}`,
   );
   const month = asOfDate.getUTCMonth() + 1;
   if (month === 4 || month === 10) {
@@ -1316,6 +1447,19 @@ export async function getSeries(
   opts: SeriesOpts & { country?: string } = {},
 ): Promise<SeriesResult> {
   return withLimitations(await getSeriesCore(ctx, seriesId, opts), limitationOpts(opts));
+}
+
+/** Refuse a country that contradicts the one a series id names. It used to be
+ * dropped, so a claim about Germany was graded against the United States. */
+function assertSameCountry(input: string | undefined, seriesId: string, of: { code: string; name: string }, codeFor: (iso3: string) => string = (iso3) => iso3): void {
+  if (!input || input.trim().toLowerCase() === of.name.toLowerCase()) return;
+  const asked = requireCountry(input);
+  if (codeFor(asked.iso3) === of.code) return;
+  throw new ToolError(
+    `'${seriesId}' is a series for ${of.name}, and this request names ${asked.name} as the country. Use the series id for ${asked.name}, or leave 'country' out.`,
+    { series_id: seriesId, series_country: of.code, country: asked.iso3 },
+    "invalid_parameter",
+  );
 }
 
 async function getSeriesCore(
@@ -1412,6 +1556,7 @@ async function getSeriesCore(
       );
     }
     const c = await fetchCaribstatSeries(id, { hostState: hostStateOf(ctx) });
+    assertSameCountry(opts.country, c.canonicalBase, { code: c.doc.country.iso3, name: c.doc.country.name });
     const freq = c.doc.frequency ?? inferFrequency(c.doc.periods);
     // When no row was named, the id that reproduces this answer includes the
     // row, so the citation and series_id carry it rather than the bare table.
@@ -1433,7 +1578,9 @@ async function getSeriesCore(
           : `No row was named, so this is the table's first row, '${c.defaultRow.selector}'. `) +
           `The table has ${c.defaultRow.rows.length} rows: ` +
           shown.join(" | ") + (c.defaultRow.rows.length > shown.length ? " | ..." : "") +
-          `. Add '#Row Label' to the series id to choose one.`,
+          // A raw '#' never leaves an HTTP client, so over REST that advice
+          // returned the first row again.
+          (ctx.surface === "rest" ? ". Add &row=<label> to the request to choose one." : ". Add '#Row Label' to the series id to choose one."),
       );
     }
     // Read only after the series has succeeded, never alongside it. A refused
@@ -1447,6 +1594,7 @@ async function getSeriesCore(
       observations: c.observations,
     });
     if (notice) caribNotes.push(notice);
+    if (c.unitNote) caribNotes.push(c.unitNote);
     const shaded = c.observations.filter((o) => isBankFutureNote(o.note)).map((o) => o.period);
     if (shaded.length) caribNotes.push(bankFutureNote(shaded.join(", ")));
     // The bank's own currency stamp, where it printed one, travels separately
@@ -1503,7 +1651,21 @@ async function getSeriesCore(
       );
     }
     const [, provider, dataset, ...rest] = parts;
-    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies });
+    const s = await fetchDbnomicsSeries(provider, dataset, rest.join("/"), { hostState: hostStateOf(ctx), copies: ctx.copies }).catch((e: unknown) => {
+      // DBnomics answered, and asking again cannot help. Only here: the registry
+      // chain reads a raw 404 as "this source publishes nothing".
+      if (!(e instanceof UpstreamError) || (e.status !== 404 && e.status !== 400)) throw e;
+      throw new ToolError(
+        `No DBnomics series found for '${quoteInput(parts.slice(1).join("/"), 120)}'. Check the provider, dataset and series codes, which are case-sensitive (browse at https://db.nomics.world).`,
+        { series_id: quoteInput(id, 200), unknown_indicator: true },
+        "unknown_indicator",
+      );
+    });
+    const isWeo = s.providerCode === "IMF" && s.datasetCode.startsWith("WEO:");
+    if (isWeo) {
+      const code = s.seriesCode.split(".")[0];
+      assertSameCountry(opts.country, `dbnomics/IMF/${s.datasetCode}/${s.seriesCode}`, { code, name: code }, (iso3) => weoCountryCode(iso3, "dbnomics"));
+    }
     const citation = dbnomicsCitation(citeCtx(ctx, s.copiedAt), {
       providerName: s.providerName,
       providerCode: s.providerCode,
@@ -1514,6 +1676,9 @@ async function getSeriesCore(
       apiUrl: s.apiUrl,
     });
     const notes: string[] = copyNotes("DBnomics", s.copiedAt);
+    if (opts.country && !isWeo) {
+      notes.push(`The country '${quoteInput(opts.country, 60)}' was not applied. A DBnomics id names its own economy, so check that this series is the one you want.`);
+    }
     const projNote = weoProjectionNote(s.datasetCode, s.observations);
     if (projNote) notes.push(projNote);
     const staleNote = weoVintageStaleNote(s.datasetCode);
@@ -1624,6 +1789,9 @@ export function isFixedGeographyDef(def: IndicatorDef): boolean {
  * and would wreck "inflation in europe".
  */
 function countryNamedIn(query: string): Country | undefined {
+  const named = countryInText(query);
+  if (named) return named;
+  // A code in lower case, which a sentence is not read for.
   const tokens = query.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((t) => t.length >= 3);
   // Longest phrases first: "saint kitts and nevis" must beat "saint".
   for (let n = Math.min(4, tokens.length); n >= 1; n--) {
@@ -1688,7 +1856,12 @@ export async function searchIndicators(ctx: Ctx, query: string, opts: { includeD
   // rather than an unrelated Eurostat dataset, which is what "anguilla"
   // returned before this existed.
   if (CARIBSTAT_ENABLED) {
-    for (const hit of searchCaribstat(query, 4)) {
+    // A table that matched only on the country fills space, so it is listed
+    // only when no table matched the topic. "Barbados reserves" listed four
+    // deposit tables beside nothing about reserves.
+    const hits = searchCaribstat(query, 4);
+    const topical = hits.filter((h) => h.topical);
+    for (const hit of topical.length ? topical : hits) {
       items.push({
         type: "caribstat_series",
         id: hit.id,
@@ -1698,7 +1871,7 @@ export async function searchIndicators(ctx: Ctx, query: string, opts: { includeD
           ? `GET /v1/series?id=${hit.id}&row=${encodeURIComponent(hit.entry.sampleRow)} (or percent-encode the '#' row selector as %23)`
           : hit.entry.rowRequired
             ? `get_series(series_id="${hit.id}#${hit.entry.sampleRow}"). This table needs a row: ${hit.entry.rowRequired}`
-            : `get_series(series_id="${hit.id}") — add '#Row Label' to pick a row, e.g. '#${hit.entry.sampleRow}'`,
+            : `get_series(series_id="${hit.id}#${hit.entry.sampleRow}"). Change the text after '#' to pick another row`,
       });
     }
   }
@@ -2000,7 +2173,7 @@ export async function compareSources(ctx: Ctx, key: string, countryInput: string
     // The fiscal-year sentence gives the latest year in the window as its
     // example. The figure in this row is another year's, so name that one.
     const basis = imfYearBasisNote(s.value.series_id, s.value.country, results[i].period);
-    for (const n of s.value.notes) notes.push(`${results[i].source}: ${basis && n.startsWith("The IMF files ") ? basis : n}`);
+    for (const n of s.value.notes) if (!n.startsWith(HELD_BACK)) notes.push(`${results[i].source}: ${basis && n.startsWith("The IMF files ") ? basis : n}`);
   });
 
   // ECCU members: the Eastern Caribbean Central Bank publishes its own debt

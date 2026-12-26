@@ -5,11 +5,12 @@ import type { Ctx } from "./core/types.ts";
 import { ToolError, toolErrorCode, type ErrorCode } from "./core/types.ts";
 import { UpstreamError, ShapeError, fetchJson, isMemCached } from "./core/upstream.ts";
 import { getIndicator, getSeries, searchIndicators, listRegistry, compareSources } from "./core/series.ts";
+import { uncoveredTopicNote } from "./core/indicators.ts";
 import { countrySnapshot } from "./core/snapshot.ts";
 import { inflationAdjust } from "./core/inflation.ts";
 import { fxConvert } from "./core/fx.ts";
 import { verifyStat } from "./core/verify.ts";
-import { runVerifyClaims, shapeErrorPayload, MAX_STR_LEN } from "./tools.ts";
+import { runVerifyClaims, shapeErrorPayload, MAX_STR_LEN, readNumber, readYear, foldIndicatorKey, indicatorKey } from "./tools.ts";
 import { SOURCES } from "./core/sources.ts";
 import { corsHeaders, SERVER_VERSION } from "./mcp.ts";
 import { parseTransform } from "./core/transforms.ts";
@@ -109,7 +110,7 @@ function indicatorPathKey(path: string): [string, string] | null {
   } catch {
     // leave it as sent
   }
-  const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const key = foldIndicatorKey(raw);
   return key ? [m[0], key] : null;
 }
 
@@ -149,20 +150,17 @@ function qBool(q: URLSearchParams, name: string, fallback = false): boolean {
 
 function qNum(q: URLSearchParams, name: string, required: boolean): number | undefined {
   const raw = q.get(name);
-  if (raw == null || raw === "") {
-    if (required) throw new ParamError(`Query parameter '${name}' is required and must be a number.`);
-    return undefined;
-  }
-  const n = Number(raw);
-  if (!Number.isFinite(n)) throw new ParamError(`Query parameter '${name}' must be a number (got '${raw}').`);
+  const n = readNumber(raw);
+  if (n === undefined && required) throw new ParamError(`Query parameter '${name}' is required and must be a number.`);
+  if (n === null) throw new ParamError(`Query parameter '${name}' must be a number (got '${raw}').`);
   return n;
 }
 
 function qYear(q: URLSearchParams, name: string): string | undefined {
   const raw = q.get(name);
-  if (raw == null || raw === "") return undefined;
-  if (!/^\d{4}$/.test(raw)) throw new ParamError(`Query parameter '${name}' must be a 4-digit year (got '${raw}').`);
-  return raw;
+  const y = readYear(raw);
+  if (y === null) throw new ParamError(`Query parameter '${name}' must be a 4-digit year (got '${raw}').`);
+  return y;
 }
 
 /**
@@ -206,6 +204,12 @@ function rejectUnknownParams(q: URLSearchParams, allowed: readonly string[]): vo
       ` This route accepts: ${allowed.join(", ")}.` +
       " Parameters are rejected rather than ignored, because a dropped tolerance or filter silently changes the answer.",
   );
+}
+
+/** The analytics label for an indicator parameter. An over-long value was
+ * refused by the route and is not worth folding. */
+function usageIndicator(raw: string | null): string | undefined {
+  return raw === null ? undefined : raw.length > MAX_STR_LEN ? raw : indicatorKey(raw);
 }
 
 /** Mutable slot for dimensions only the route body knows (currently the verdict). */
@@ -252,7 +256,7 @@ export async function handleRest(request: Request, baseCtx: Ctx): Promise<Respon
       recordUsage(ctx.analytics, {
         transport: "rest",
         op: isVerifyClaims ? "verify_claims" : restOp(path),
-        indicator: indicatorLabel(indMatch ? indMatch[1] : (q.get("indicator") ?? q.get("id") ?? undefined)),
+        indicator: indicatorLabel(indMatch ? indMatch[1] : usageIndicator(q.get("indicator") ?? q.get("id"))),
         country: countryLabel(country ?? seriesIdCountry(q.get("id"))),
         verdict: slot.verdict,
         outcome,
@@ -336,7 +340,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       const indicator = q.get("indicator");
       const country = q.get("country");
       if (!indicator || !country) return errJson(400, "Query parameters 'indicator' and 'country' are required, e.g. /v1/compare?indicator=govt_debt_gdp&country=BRB&period=2023.");
-      const result = await compareSources(ctx, indicator, country, q.get("period") ?? undefined);
+      const result = await compareSources(ctx, indicatorKey(indicator), country, q.get("period") ?? undefined);
       // Divergence state can change as either source revises; keep the cache short.
       // A comparison that lost a source to an outage is not cached, or the outage
       // outlives itself. A source that publishes nothing here is not an outage.
@@ -352,11 +356,12 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       // failures report as degraded — never a thrown error; the status page
       // must not be the least reliable part of the system.
       const probes: Record<string, { ok: boolean; ms: number | null; cached: boolean }> = {};
-      // `cached` is not decoration. A probe served from the 120s cache measures
-      // ~0ms and returns ok:true without contacting the upstream at all, so
-      // without this field the status page reports five green sources with
-      // ms:0 as though it had just checked them. A health page must never
-      // assert freshness it did not observe: a cached probe reports ms:null.
+      // `cached` covers this isolate's memory only. A probe served from there
+      // measures ~0ms without contacting the upstream, so it reports ms:null.
+      // fetchJson also sets an edge cacheTtl of 120s, and a reply from that cache
+      // cannot be told apart here: it shows a very small ms with cached:false.
+      // The note says so, because a health page must not claim freshness it did
+      // not observe.
       const probe = async (name: string, url: string, fn: () => Promise<boolean>) => {
         const cached = isMemCached(url);
         const t0 = Date.now();
@@ -423,7 +428,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         version: SERVER_VERSION,
         status: allOk ? "ok" : "degraded",
         upstreams: probes,
-        note: "Upstream probes are cached ~120s and a cached probe reports ms:null with cached:true, so a green row is never mistaken for a fresh measurement. Each hits the cheapest real endpoint for that source (never HEAD, BIS 500s on HEAD). 'degraded' means at least one of the seven probed upstreams is unreachable, or slower than five seconds, right now: the World Bank, IMF DataMapper, DBnomics, BIS, the ECB Data Portal, ECB reference rates via Frankfurter (fx_convert), and the CaribStat origin serving the ECCB and Central Bank of Barbados series. The dated-WEO-vintage endpoint used only by as_of and the revision probe is not measured here. Affected indicators may still be served from a fallback source (fallback_used) or from StatCite's last copy, at most seven days old (stored_copy). Each response says which.",
+        note: "Upstream probes are cached for about 120 seconds, so a row can be a few minutes old. One answered from this server's own memory reports ms:null with cached:true. One answered from Cloudflare's cache cannot be told apart here and shows a very small ms with cached:false, so that ms is not the source's own speed. Each hits the cheapest real endpoint for that source (never HEAD, BIS 500s on HEAD). 'degraded' means at least one of the seven probed upstreams is unreachable, or slower than five seconds, when last probed: the World Bank, IMF DataMapper, DBnomics, BIS, the ECB Data Portal, ECB reference rates via Frankfurter (fx_convert), and the CaribStat origin serving the ECCB and Central Bank of Barbados series. The dated-WEO-vintage endpoint used only by as_of and the revision probe is not measured here. Affected indicators may still be served from a fallback source (fallback_used) or from StatCite's last copy, at most seven days old (stored_copy). Each response says which.",
       }, 120);
     }
 
@@ -464,7 +469,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         }
         id = `${idParam}#${row}`;
       }
-      const result = await getSeries(ctx, id, {
+      const result = await getSeries(ctx, indicatorKey(id), {
         country: q.get("country") ?? undefined,
         start: qYear(q, "start_year"),
         end: qYear(q, "end_year"),
@@ -480,14 +485,15 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       const query = q.get("q");
       if (!query) return errJson(400, "Query parameter 'q' is required.");
       const found = await searchIndicators(ctx, query);
+      const topicNote = uncoveredTopicNote("rest", found.results);
+      const notes = topicNote ? [topicNote] : [];
+      if (found.truncated) notes.push(`Showing the top ${found.results.filter((r) => r.type === "indicator").length} of ${found.total_indicator_matches} matching registry indicators. GET /v1/indicators returns the complete registry (48 keys, 42 active) in one 14 KB response.`);
       return json(200, {
         query,
         results: found.results,
         total_indicator_matches: found.total_indicator_matches,
         truncated: found.truncated,
-        ...(found.truncated
-          ? { note: `Showing the top ${found.results.filter((r) => r.type === "indicator").length} of ${found.total_indicator_matches} matching registry indicators. GET /v1/indicators returns the complete registry (48 keys, 42 active) in one 14 KB response.` }
-          : {}),
+        ...(notes.length ? { note: notes.join(" ") } : {}),
       });
     }
 
@@ -530,7 +536,7 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
       }
       const valueParam = q.has("value") ? "value" : "claimed_value";
       const result = await verifyStat(ctx, {
-        indicator,
+        indicator: indicatorKey(indicator),
         country: q.get("country") ?? undefined,
         period,
         claimed_value: qNum(q, valueParam, true)!,
@@ -543,8 +549,9 @@ async function routeRest(request: Request, ctx: Ctx, usage: UsageSlot): Promise<
         as_of: q.get("as_of") ?? undefined,
       });
       usage.verdict = result.verdict;
-      // An unavailable revision check is an outage, so it must not outlive it.
-      return json(200, result, result.fallback_used || result.stored_copy || result.revision_check?.status === "unavailable" ? 0 : 1800);
+      // An unavailable revision check, or a source that may hold the figure and did
+      // not answer, is an outage, so the answer must not outlive it.
+      return json(200, result, result.fallback_used || result.stored_copy || result.source_unavailable || result.revision_check?.status === "unavailable" ? 0 : 1800);
     }
 
     if (path === "/v1/inflation") {

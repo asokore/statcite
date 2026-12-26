@@ -73,8 +73,8 @@ test("a total upstream outage is 502 on every route that reaches an upstream", a
 
 test("a coverage absence keeps its 422 - an outage status must not leak onto it", async () => {
   // The World Bank answers 200 and simply does not publish this economy, and
-  // strict_source=true forbids the fallback. primary_source_unavailable is
-  // therefore NOT an outage, and 502 would blame a source that is up.
+  // strict_source=true forbids the fallback. That is an absence and NOT an
+  // outage, so neither 502 nor primary_source_unavailable may say the source is down.
   const WB_EMPTY = JSON.stringify([{ page: 0, pages: 0, per_page: 0, total: 0 }, null]);
   _clearMemCache();
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -84,7 +84,7 @@ test("a coverage absence keeps its 422 - an outage status must not leak onto it"
   }) as typeof fetch;
   const res = await call("/v1/indicator/gdp_growth?country=TWN&strict_source=true");
   const body = (await res.json()) as any;
-  assert.equal(body.error?.code, "primary_source_unavailable", JSON.stringify(body).slice(0, 220));
+  assert.equal(body.error?.code, "no_published_data", JSON.stringify(body).slice(0, 220));
   assert.equal(res.status, 422, "a healthy source that does not cover an economy is not a bad gateway");
 });
 

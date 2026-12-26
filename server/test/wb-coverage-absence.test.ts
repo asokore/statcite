@@ -76,10 +76,16 @@ test("a genuine upstream API error is still surfaced as an error, not disguised 
   // reported as "this economy publishes nothing", which is a false claim about
   // the world rather than about our request.
   stubWorldBank(JSON.stringify([{ message: [{ id: "175", key: "Service temporarily unavailable", value: "try later" }] }]));
-  const { body } = await getIndicator("BRB");
-  const text = JSON.stringify(body);
-  assert.match(text, /Service temporarily unavailable|World Bank API error/i);
-  assert.ok(!/does not publish/i.test(text), "a transient fault must never be reported as a coverage fact");
+  // An outage notice is asked again and never kept, so it now arrives as the
+  // outage it is and not as the notice's own words.
+  const out = (await getIndicator("BRB")).body;
+  assert.equal(out.error.code, "upstream_unavailable");
+  assert.ok(!/does not publish/i.test(JSON.stringify(out)), "a transient fault must never be reported as a coverage fact");
+  // Any other message still reaches the caller in the World Bank's words.
+  stubWorldBank(JSON.stringify([{ message: [{ id: "150", key: "Language not supported", value: "xx" }] }]));
+  const text = JSON.stringify((await getIndicator("BRB")).body);
+  assert.match(text, /World Bank API error, Language not supported/);
+  assert.ok(!/does not publish/i.test(text));
 });
 
 // --- a coverage fact is not the same as an unknown code -------------------

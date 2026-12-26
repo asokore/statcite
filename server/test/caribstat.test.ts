@@ -701,7 +701,11 @@ test("every catalogue sample row resolves through selectRow against the real row
   // It must call the production selectRow rather than labels.includes(): the
   // "[4]" occurrence selector and the prefix rules live in that function, so a
   // membership test would both miss real failures and reject working selectors.
-  const { CARIBSTAT_CATALOGUE, selectRow } = await import("../src/adapters/caribstat.ts");
+  //
+  // A Barbados row is resolved through the fetch, because its label may be
+  // corrected to the one the bank's workbook prints on the way.
+  const { CARIBSTAT_CATALOGUE, fetchCaribstatSeries, selectRow } = await import("../src/adapters/caribstat.ts");
+  const { _clearMemCache } = await import("../src/core/upstream.ts");
   const rows = JSON.parse(readFileSync(new URL("./fixtures/caribstat-rows.json", import.meta.url), "utf8")) as Record<string, string[]>;
   for (const e of CARIBSTAT_CATALOGUE) {
     assert.ok(e.title && e.title.trim() !== "", `${e.table} has no title`);
@@ -712,10 +716,19 @@ test("every catalogue sample row resolves through selectRow against the real row
     // fixture is loud.
     assert.ok(labels?.length, `${key} has no entry in fixtures/caribstat-rows.json`);
     const doc = {
-      table_id: e.table,
+      source: "test", ...(e.provider === "ECCB" ? { table_id: e.table } : { category: e.table, sheet: e.sheets![0] }),
       country: { iso3: e.provider === "ECCB" ? "AIA" : "BRB", name: "test" },
       series: labels.map((label) => ({ label, observations: [] })),
     } as never;
+    if (e.provider === "CBB") {
+      _clearMemCache();
+      globalThis.fetch = (async () => new Response(JSON.stringify(doc), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+      await assert.doesNotReject(
+        () => fetchCaribstatSeries(`caribstat/CBB/${e.table}/${e.sheets![0]}#${e.sampleRow}`),
+        `${key}: sampleRow ${JSON.stringify(e.sampleRow)} does not resolve, so search hands agents a 422`,
+      );
+      continue;
+    }
     assert.doesNotThrow(
       () => selectRow(doc, e.sampleRow),
       `${key}: sampleRow ${JSON.stringify(e.sampleRow)} does not resolve, so search hands agents a 422`,

@@ -302,6 +302,7 @@ const ROWS: Row[] = [
   ["SLE", "SL", "Sierra Leone"],
   ["SGP", "SG", "Singapore"],
   ["SXM", "SX", "Sint Maarten (Dutch part)", "sint maarten"],
+  ["MAF", "MF", "St. Martin (French part)", "saint martin (french part)", "st martin french"],
   ["SVK", "SK", "Slovak Republic", "slovakia"],
   ["SVN", "SI", "Slovenia"],
   ["SLB", "SB", "Solomon Islands"],
@@ -361,6 +362,10 @@ const AGGREGATES: Row[] = [
   ["MEA", "ZQ", "Middle East & North Africa", "mena"],
   ["NAC", "XU", "North America"],
   ["SAS", "8S", "South Asia"],
+  // The code StatCite's own ECCB series carry for the union. It has no ISO2
+  // code. Until it was listed here it passed through as an unknown code, so
+  // get_indicator called its absence an outage instead of naming the ECCB series.
+  ["XCU", "", "Eastern Caribbean Currency Union", "eccu", "caribbean currency union"],
 ];
 
 export const COUNTRIES: Country[] = [
@@ -384,7 +389,7 @@ for (const rows of [ROWS, AGGREGATES]) {
   for (const [iso3, iso2, name, ...aliases] of rows) {
     const c: Country = aggregate ? { iso3, iso2, name, aggregate: true } : { iso3, iso2, name };
     byCode.set(iso3, c);
-    byCode.set(iso2, c);
+    if (iso2) byCode.set(iso2, c);
     byName.set(norm(name), c);
     // Name without parenthetical / comma qualifiers: "Korea, Rep." -> "korea rep", "Iran, Islamic Rep." etc.
     const short = norm(name.split(",")[0].split("(")[0]);
@@ -394,17 +399,188 @@ for (const rows of [ROWS, AGGREGATES]) {
 }
 
 /**
- * Inputs that name more than one economy. Removed from the exact-name index so
- * they fall through to the ambiguity check and return null, which surfaces
- * suggestions instead of a silent guess. "virgin islands" is both the US and
- * the British territory. Do not add a name here that has an established
- * single meaning: "korea" and "congo" are explicit aliases and stay.
+ * HOW A NAME IS READ. resolveCountry below is the reader that has served since
+ * 1.18: a code, an exact name, "&" for "and", a name inside the text or the
+ * text inside a name, then one typo. countryInText reads a sentence with it,
+ * longest phrase first. Everything changed since is data, in the four tables
+ * here, or a check marked CHECK where it stands. To change what a text reads
+ * as, add a row. A new rule has to pass test/audit-names.test.ts, which holds
+ * every input a rule has broken before.
  */
-const AMBIGUOUS_NAMES = ["virgin islands"];
-for (const a of AMBIGUOUS_NAMES) byName.delete(a);
+
+/** Table 1. More ways of writing a name the tables above hold. Exact match only. */
+const MORE_NAMES: Array<[iso3: string, ...names: string[]]> = [
+  ["GBR", "u.k.", "united kingdom of great britain and northern ireland"],
+  ["USA", "us's"],
+  ["COD", "democratic republic of congo", "democratic republic congo", "dem rep congo", "dem rep of congo", "dem rep of the congo", "congo democratic republic", "congo democratic republic of", "congo democratic republic of the", "congo the democratic republic of the", "d.r. congo", "congo drc", "congo dr", "republic of congo kinshasa"],
+  ["COG", "republic of congo", "rep of congo", "rep congo"],
+  ["PRK", "korea north", "n korea", "dpr korea", "korea dpr", "dprk", "democratic people's republic of korea", "democratic peoples republic of korea", "democratic people's republic korea", "dem people's rep of korea", "korea democratic people's republic of", "korea d.p.r."],
+  ["KOR", "korea south", "s korea", "korea republic of"],
+  ["SSD", "s sudan"],
+  ["ZAF", "s africa"],
+  ["MKD", "n macedonia"],
+  ["SAS", "s asia"],
+  ["NAC", "n america", "north american"],
+  ["LCN", "latin american", "latin america and the caribbean"],
+  ["EGY", "egypt arab rep"],
+  ["SOM", "somalia fed rep"],
+  ["PRI", "puerto rico us"],
+  ["NRU", "naoero"],
+  ["HKG", "hong kong china", "hong kong sar", "china hong kong sar"],
+  ["MAC", "macao china", "macau china", "macao sar", "macau sar", "china macao sar"],
+  ["IRN", "islamic republic of iran", "iran islamic republic of"],
+  ["TZA", "united republic of tanzania", "tanzania united republic of"],
+  ["LAO", "lao people's democratic republic", "lao people's dem rep", "laos"],
+  ["ASM", "am samoa"],
+  ["FSM", "federated states of micronesia", "fed states of micronesia", "micronesia federated states of"],
+  ["VGB", "british vi", "british v.i.", "uk virgin islands", "u.k. virgin islands", "virgin islands uk", "virgin islands british", "virgin is british"],
+  ["VIR", "us vi", "american virgin islands", "virgin islands us", "virgin islands usa", "virgin islands of the united states", "us virgin is", "u.s. virgin is", "us virgin island", "u.s. virgin island", "virgin is u.s."],
+  ["SXM", "st maarten", "saint maarten", "dutch st maarten", "dutch sint maarten", "dutch saint maarten", "st martin dutch part", "saint martin dutch part"],
+  ["MAF", "french st martin", "french saint martin"],
+  ["DOM", "dominican peso"],
+  ["WSM", "western samoa"],
+  ["GNQ", "eq guinea", "equator guinea"],
+  ["ARE", "u.a.e.", "ua emirates"],
+  ["RUS", "rus federation"],
+  ["CHN", "pr china", "p.r. china"],
+  ["MEX", "united mexican states"],
+  ["TWN", "taiwan china"],
+];
+
+/**
+ * Table 2. Adjectives that mean one economy and that the reader does not reach
+ * by a typo of the name. "Jamaican" and "Nigerian" need no row. An adjective two
+ * economies share ("Dominican", "Congolese") belongs in REFUSED.
+ */
+const DEMONYMS: Array<[iso3: string, ...words: string[]]> = [
+  ["USA", "american", "americans"],
+  ["GBR", "british", "briton", "britons"],
+  ["NLD", "dutch"],
+  ["OMN", "omani"],
+  ["ARE", "emirati", "emiratis"],
+  ["KOR", "korean", "south korean"],
+  ["PRK", "north korean"],
+];
+for (const [iso3, ...names] of [...MORE_NAMES, ...DEMONYMS]) for (const a of names) byName.set(norm(a), byCode.get(iso3)!);
+
+/**
+ * Table 3. Texts that are refused, with the economies to suggest. Each names
+ * two economies, or a place that is no economy here while one of its words is.
+ * A text is refused only when it is the whole input, or the whole phrase read
+ * out of a sentence: "Dominican Republic" and "Republic of Ireland" still read.
+ * Do not add a name with one established meaning. "korea", "congo" and "guiana"
+ * stay.
+ */
+const REFUSED = new Map<string, string[]>([
+  ["virgin islands", ["VIR", "VGB"]],
+  ["republic of china", ["TWN", "CHN"]],
+  ["china republic of", ["TWN", "CHN"]],
+  ["china republic", ["TWN", "CHN"]],
+  ["dominican", ["DOM", "DMA"]],
+  ["dominicans", ["DOM", "DMA"]],
+  ["dominica republic", ["DMA", "DOM"]],
+  ["st martin", ["MAF", "SXM"]],
+  ["saint martin", ["MAF", "SXM"]],
+  ["eastern caribbean", ["XCU"]],
+  ["oecs", ["XCU"]],
+  ["british guiana", ["GUY"]],
+  ["dutch guiana", ["SUR"]],
+  ["british honduras", ["BLZ"]],
+  ["british west indies", ["LCN"]],
+  ["british columbia", ["CAN"]],
+  ["district of columbia", ["USA"]],
+  ["dutch caribbean", ["ABW", "CUW", "SXM", "BES"]],
+  ["dutch antilles", ["CUW", "SXM", "BES"]],
+  ["netherlands antilles", ["CUW", "SXM", "BES"]],
+  ["niger state", ["NER", "NGA"]],
+  ["niger delta", ["NGA"]],
+  ["new mexico", ["USA"]],
+  ["new england", ["USA"]],
+  ["new jersey", ["USA"]],
+  ["jersey city", ["USA"]],
+  ["new britain", ["PNG"]],
+  ["northern ireland", ["GBR", "IRL"]],
+  ["n ireland", ["GBR", "IRL"]],
+  ["northern cyprus", ["CYP"]],
+  ["n cyprus", ["CYP"]],
+  ["n africa", ["MEA"]],
+  ["western australia", ["AUS"]],
+  ["south australia", ["AUS"]],
+  ["south georgia", []],
+  ["south china sea", []],
+  ["east china sea", []],
+  ["south america", ["LCN"]],
+  ["south american", ["LCN"]],
+  ["s america", ["LCN"]],
+  ["central america", ["LCN"]],
+  ["central american", ["LCN"]],
+  ["african american", ["USA"]],
+  ["caribbean american", ["USA"]],
+  ["native american", ["USA"]],
+  ["american indian", ["USA"]],
+  ["west indian", ["LCN"]],
+  ["west indies", ["LCN"]],
+  ["british india", ["IND"]],
+  ["british isles", ["GBR", "IRL"]],
+  ["british empire", []],
+  ["british somaliland", ["SOM"]],
+  ["british malaya", ["MYS"]],
+  ["british cameroons", ["CMR"]],
+  ["british antarctic territory", []],
+  ["british indian ocean territory", []],
+  ["dutch east indies", ["IDN"]],
+  ["korean peninsula", ["KOR", "PRK"]],
+  ["korean war", ["KOR", "PRK"]],
+  ["port of spain", ["TTO"]],
+  ["pacific", ["EAS"]],
+  ["caribbean", ["LCN"]],
+  ["arab states", []],
+  ["gulf states", []],
+  ["island states", []],
+  ["member states", []],
+  ["independent states", []],
+  ["indian ocean", []],
+  ["gulf of mexico", []],
+  ["gulf of guinea", []],
+  ["gulf of oman", []],
+]);
+/** How REFUSED keys a text: without a leading "the" and without a possessive. */
+const refusedKey = (n: string) => n.replace(/^the /, "").replace(/ s$/, "");
+
+/**
+ * Table 4. Everyday English that never names an economy. Each of these was read
+ * as one, because it sits at the start of a name ("port" in Portugal, "king" in
+ * United Kingdom) or is one letter from a name ("would" and World, "woman" and
+ * Oman). The table stops only the two loose steps of resolveCountry. A code and
+ * an exact name still read.
+ */
+const NOT_NAMES = new Set([
+  // The start of a name.
+  ..."port cost king bank part area state stat people islamic federation union high lower upper member members micro western northern".split(" "),
+  ..."saint roman romani african green cook mart martin martini mayo anti bang berm bots came equator poly germ germane hung indo".split(" "),
+  ..."luxe malt malts malty mars marsh marshal micron mold zeal mace maced para tome sing sloven solo soma lank lest tong tongs emir".split(" "),
+  // One letter from a name.
+  ..."would while child chill chime chide chive chicle chard chads ching chink chino chins begin benign hungry woman tiger".split(" "),
+  ..."nicer niter nigher nigger franc francs prance trance fiance sedan samba samosa belie reunions taipan angora scuba inland".split(" "),
+  ..."fenland gambit grenadine indie libra manta medico sepal noway pajama slain stain swain sprain spavin spawn nevi".split(" "),
+  ..."conga wester isle isles".split(" "),
+  // Two words that are one letter from a name.
+  "be in", "to go", "i ran", "no way", "nor way", "ice and", "roman a", "malt a", "chin a", "green and", "oecs members", "book islands", "cool islands", "look islands",
+  // Two words that sit inside a name: "a new" in Papua New Guinea, "and the"
+  // in St. Vincent and the Grenadines, "in a" in Latin America.
+  "a new", "a car", "the car", "and the", "and to", "and is", "and island", "and bar", "and her", "in a", "in america", "per middle",
+  "man is", "man island", "land is", "bank a", "bank and", "shall is", "all is", "all island", "high in", "low in", "east a",
+  "east no", "east nor", "east north", "united a", "sao to", "tome a", "tome and", "on is", "on island", "on islands", "a pacific", "and islands", "man islands",
+  "land island", "land islands", "shall island", "shall islands", "all islands", "isle of",
+]);
 
 // Precomputed normalized names (avoids re-normalizing 230+ names per lookup).
-const NORM_NAMES: Array<{ c: Country; n: string }> = COUNTRIES.map((c) => ({ c, n: norm(c.name) }));
+// `sp` is the name with a space in front, for the word-start test.
+const NORM_NAMES: Array<{ c: Country; n: string; sp: string }> = COUNTRIES.map((c) => ({ c, n: norm(c.name), sp: ` ${norm(c.name)}` }));
+/** CHECK. The two rows added since 1.18, the currency union and St. Martin, are
+ * read by code and exact name only. Matched loosely, their ordinary words
+ * ("eastern", "currency", "union", "french", "part") changed older readings. */
+const LOOSE_NAMES = NORM_NAMES.filter(({ c }) => c.iso3 !== "XCU" && c.iso3 !== "MAF");
 
 /**
  * Resolve free text or a code to a country. Returns null when unknown.
@@ -430,6 +606,8 @@ export function resolveCountry(input: string, opts: { strict?: boolean } = {}): 
   const codeAllowed = !opts.strict || raw === upper;
   if (codeAllowed && /^[A-Z0-9]{2,3}$/.test(upper) && byCode.has(upper)) return byCode.get(upper)!;
   const n = norm(raw);
+  // Table 3. A text that names two economies, or another place, names none.
+  if (REFUSED.has(refusedKey(n))) return null;
   if (byName.has(n)) return byName.get(n)!;
   // "Antigua & Barbuda" for "Antigua and Barbuda", and "Latin America and
   // Caribbean" for the World Bank's "Latin America & Caribbean". Tried only
@@ -437,6 +615,11 @@ export function resolveCountry(input: string, opts: { strict?: boolean } = {}): 
   for (const alt of [norm(raw.replace(/&/g, " and ")), n.replace(/ and /g, " ")]) {
     if (byName.has(alt)) return byName.get(alt)!;
   }
+  // Table 4. An everyday word skips the two loose steps below.
+  // CHECK. A phrase with a full stop in it is a name cut short and is still
+  // read: "High in. countries", "East A. & Pacific". One that ends on a whole
+  // name was not cut: "in America." closes a sentence.
+  const loose = !NOT_NAMES.has(n) || (n.includes(" ") && raw.includes(".") && !byName.has(n.slice(n.lastIndexOf(" ") + 1)));
   // Unambiguous substring match ("republic of ireland" -> ireland).
   //
   // Two directions, and they are not equally safe. A known name containing
@@ -447,10 +630,21 @@ export function resolveCountry(input: string, opts: { strict?: boolean } = {}): 
   // So that direction now requires every extra word to be a same-state
   // qualifier. A modifier naming a different place rejects the match and the
   // caller gets suggestions instead of a confident wrong answer.
-  if (n.length >= 4) {
-    const hits = NORM_NAMES.filter(({ n: cn }) => {
-      if (cn.includes(n)) return true;
+  if (loose && n.length >= 4) {
+    // CHECK. A single word has to start a word of the name. Anywhere inside it
+    // was too loose: "rate" sat in "emirates", "omani" in "romania" and "many"
+    // in "germany". "Kazakh" and "Emirates" still read, and so does a text of
+    // two words or more wherever it sits, as before.
+    const part = n.includes(" ") ? n : ` ${n}`;
+    // CHECK. A possessive is never the start of the next word of a name:
+    // "People's" is no reading of "Korea, Dem. People's Rep.".
+    const owned = /['\u2019]s$/i.test(raw);
+    const hits = LOOSE_NAMES.filter(({ n: cn, sp }) => {
+      if (!owned && sp.includes(part)) return true;
       if (!n.includes(cn)) return false;
+      // CHECK. An "s" straight before the name is an initial and never a
+      // possessive: "debt of S. Sudan" is no reading of Sudan.
+      if (` ${n}`.includes(` s ${cn}`)) return false;
       const known = new Set(cn.split(" "));
       const extra = n.split(" ").filter((t) => t && !known.has(t));
       return extra.every((t) => SAME_STATE_QUALIFIERS.has(t));
@@ -464,14 +658,109 @@ export function resolveCountry(input: string, opts: { strict?: boolean } = {}): 
   // surfaces suggestCountries instead. Only runs after every exact route
   // failed, and only for inputs long enough that one edit is a typo rather
   // than a different word (>= 5 chars).
-  if (n.length >= 5) {
-    const hits = NORM_NAMES.filter(({ n: cn }) => Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn));
+  if (loose && n.length >= 5) {
+    const hits = LOOSE_NAMES.filter(({ n: cn }) => Math.abs(cn.length - n.length) <= 1 && editDistanceLeq1(n, cn));
     const uniq = [...new Set(hits.map((h) => h.c.iso3))];
     if (uniq.length === 1) return hits[0].c;
   }
+  // CHECK. A possessive that nothing above read is read without its ending,
+  // once: "Bosnia's", "Cook Is.'s". The rest is tried as a name, never as a code.
+  if (n.endsWith(" s") && !n.endsWith(" s s")) return resolveCountry(n.slice(0, -2), { strict: true });
+  // CHECK. So is a leading "the": "the US", "the U.K.". Only for a whole input.
+  // In a sentence "the UK" would be read two words at a time, ahead of a name
+  // before it, and the loop below reads "UK" by itself anyway.
+  if (!opts.strict && /^the\s+\S/i.test(raw)) return resolveCountry(raw.replace(/^the\s+/i, ""), { strict: true });
   // Pass through plausible ISO codes the map may not know — the upstream validates.
   if (!opts.strict && /^[A-Z]{3}$/.test(upper)) {
     return { iso3: upper, iso2: upper.slice(0, 2), name: upper, unverified: true };
+  }
+  return null;
+}
+
+/** Names of five words or more, which the four-word run below cannot hold. */
+const LONG_NAMES = [...byName].filter(([n]) => n.split(" ").length > 4).map(([n, c]) => ({ words: n.split(" "), c }));
+
+/** The long name that holds pieces i to i+n-1, if the text spells one out. */
+function longNameAround(pieces: string[], i: number, n: number): Country | null {
+  const words: string[] = [];
+  const from: number[] = [];
+  pieces.forEach((p, k) => { for (const w of norm(p).split(" ")) if (w) { words.push(w); from.push(k); } });
+  for (const { words: name, c } of LONG_NAMES) {
+    for (let s = 0; s + name.length <= words.length && from[s] <= i; s++) {
+      if (from[s + name.length - 1] >= i + n - 1 && name.every((w, k) => words[s + k] === w)) return c;
+    }
+  }
+  return null;
+}
+
+/** Marks that end one name and start the next thing: dashes, slashes, a pipe,
+ * brackets, double quotes, a comma, a colon, a semicolon, "=" and a question
+ * mark with text after it. A dot, an apostrophe and "&" sit inside names
+ * ("U.S.", "Cote d'Ivoire") and stay. */
+const NAME_BREAKS = /[\u2014\u2013\/\\|()[\]{}<>"\u201c\u201d,:;=]+|\?+(?=[^\s?])/;
+
+/** Codes that are also plain English. */
+const CODE_WORDS = /\b(?:AM|AND|ARE|AS|AT|BE|BY|CAN|DO|IN|IS|IT|ME|MY|NO|PER|SO|TO)\b/g;
+
+/** A hyphen joins one name ("Guinea-Bissau", "Timor-L.") or parts two things
+ * ("US-China", "Samoa-GDP"). It joins when the hyphenated text is a name the
+ * tables hold, whole or cut short. */
+function oneName(text: string): boolean {
+  const c = resolveCountry(text, { strict: true });
+  const n = norm(text);
+  return !!c && (byName.get(n) === c || norm(c.name).includes(n));
+}
+
+/**
+ * The economy a sentence names, or null. This is the search loop of 1.18: the
+ * first 12 words, every run of up to four of them, longest run first and
+ * leftmost first, each read by resolveCountry in strict mode. The checks added
+ * since are marked.
+ */
+export function countryInText(query: string): Country | null {
+  // CHECK. In a query typed all in capitals, "IN" is a word before it is India:
+  // "INFLATION IN JAMAICA", "GDP PER CAPITA BARBADOS". When nothing else in it
+  // names an economy, such a word is a code only where a code would stand, first
+  // or last: "GDP IN CAN" is Canada, and "DEBT TO GDP" is not Tonga.
+  if (/[a-z]/.test(query)) return readText(query);
+  const plain = readText(query.replace(CODE_WORDS, (w) => w.toLowerCase()));
+  if (plain) return plain;
+  const words = query.split(/\s+/).filter((w) => w && !/^\W*(19|20)\d\d\W*$/.test(w));
+  return readText(words.map((w, i) => (i === 0 || i === words.length - 1 ? w : w.replace(CODE_WORDS, (x) => x.toLowerCase()))).join(" "));
+}
+
+function readText(query: string): Country | null {
+  const words = query.split(/\s+/).filter(Boolean).slice(0, 12);
+  // CHECK. At each length the words are read whole, as before, and then cut at
+  // NAME_BREAKS and at a hyphen that parts two things, so "Samoa—GDP",
+  // "Montserrat-Jamaica trade" and "Islands[1]" end where the name ends. A
+  // hyphenated word in capitals is lowered first, so "RE-EXPORTS" holds no code
+  // for Reunion. "US-China" keeps its code.
+  const pieces: string[] = [];
+  for (const word of words) {
+    const shouted = word.includes("-") && word === word.toUpperCase();
+    for (const part of word.split(NAME_BREAKS)) {
+      const cut = part.includes("-") && !oneName(part) ? part.split("-") : [part];
+      for (const p of cut) if (p && !/^['\u2019]s$/i.test(p) && pieces.length < 16) pieces.push(shouted ? p.toLowerCase() : p);
+    }
+  }
+  const lists = pieces.join(" ") === words.join(" ") ? [words] : [words, pieces];
+  const dead = lists.map((list) => list.map(() => false));
+  for (let n = 4; n >= 1; n--) {
+    for (const [l, list] of lists.entries()) {
+      for (let i = 0; i + n <= list.length; i++) {
+        if (dead[l].slice(i, i + n).includes(true)) continue;
+        const cand = list.slice(i, i + n).join(" ");
+        if (cand.length < 2) continue;
+        // CHECK. A refused phrase is not read again one word at a time, or
+        // "Northern Ireland" would come back as Ireland.
+        if (n > 1 && REFUSED.has(norm(cand).replace(/ s$/, ""))) { dead[l].fill(true, i, i + n); continue; }
+        const c = resolveCountry(cand, { strict: true });
+        // CHECK. A run inside a longer name the text spells out reads as that
+        // name: "Republic of the Congo" in "Democratic Republic of the Congo".
+        if (c) return longNameAround(list, i, n) ?? c;
+      }
+    }
   }
   return null;
 }
@@ -517,8 +806,14 @@ export function sidsCountries(): Country[] {
 
 /** Suggestions for error messages when a country string fails to resolve. */
 export function suggestCountries(input: string, limit = 5): string[] {
-  const n = norm(input);
-  if (!n) return [];
+  const whole = norm(input);
+  if (!whole) return [];
+  const label = (c: Country) => `${c.name} (${c.iso3})`;
+  // Table 3 says which economies a refused text could mean.
+  const meant = REFUSED.get(refusedKey(whole));
+  if (meant?.length) return meant.slice(0, limit).map((iso3) => label(byCode.get(iso3)!));
+  // Words most names share say nothing: "the" alone matched the Netherlands.
+  const n = whole.split(" ").filter((t) => !["the", "and", "of", "republic"].includes(t)).join(" ") || whole;
   const scored = NORM_NAMES.map(({ c, n: cn }) => {
     let score = 0;
     // One typo away from the whole name beats a shared prefix, so "Austrlia"
@@ -535,5 +830,5 @@ export function suggestCountries(input: string, limit = 5): string[] {
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
-  return scored.map((x) => `${x.c.name} (${x.c.iso3})`);
+  return scored.map((x) => label(x.c));
 }

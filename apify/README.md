@@ -10,8 +10,8 @@ AI agents and analysts constantly need macro numbers they can defend: GDP growth
 |---|---|
 | `indicator` | Values for any of **42 active curated indicators** (inflation, GDP growth, debt/GDP, current account, FDI, …) for **200+ economies**, with citation |
 | `verify` | **Check a claimed figure** against the official series → `match / close / mismatch / cannot_verify`, with diagnostics (wrong year? percent-vs-decimal? millions-vs-billions?) and the correct citable value |
-| `snapshot` | 11 headline indicators for one country, each with its own citation, instant country brief |
-| `inflation` | "What is \$100 (1995) worth in 2025 money?". CPI-ratio method, formula disclosed, any country |
+| `snapshot` | Headline indicators for one country (the number depends on what is published), each with its own citation, instant country brief |
+| `inflation` | "What is \$100 (1995) worth in 2024 money?". CPI-ratio method, formula disclosed, any country |
 | `fx` | Currency conversion: ECB daily reference rates (~30 majors since 1999) + legal US dollar pegs where sourced (BBD, XCD…), exact and cited to the issuing authority + official annual rates for ~90 more currencies (JMD, KES…) |
 | `series` | Raw access: `worldbank/CODE`, `dbnomics/IMF/WEO:latest/...` |
 | `search` / `registry` | Discover indicators and datasets |

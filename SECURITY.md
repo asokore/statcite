@@ -18,8 +18,12 @@ structurally in `server/src/core/analytics.ts` and proven by
 Relevant properties:
 
 - All upstream fetches go to a fixed allowlist of official statistical APIs
-  over HTTPS; response bodies are validated before caching
-  (`server/src/core/upstream.ts`).
+  over HTTPS. A body is parsed as JSON before StatCite keeps it. World Bank
+  data, IMF DataMapper, BIS, ECB and IMF SDMX, CaribStat and multi-series
+  DBnomics bodies also have their shape checked first
+  (`server/src/core/upstream.ts`). A single DBnomics series, DBnomics search
+  and Frankfurter replies do not. Cloudflare's edge cache can hold a reply
+  before these checks.
 - The MCP endpoint accepts JSON-RPC over POST only. Request bodies, batch
   size, batch upstream work and string lengths are capped. Tool errors are
   tool results, never crashes.

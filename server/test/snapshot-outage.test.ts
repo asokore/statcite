@@ -65,7 +65,7 @@ function stub(plan: Plan, iso3 = "GRD", name = "Grenada") {
       // failure, so a lazier stub would have made this control assert the
       // opposite of what it claims to.
       if (isDataMapperMetadataUrl(url)) return new Response(STANDARD_DM_METADATA, { status: 200, headers: h });
-      for (const code of [DM_CODES.govt_debt_gdp, DM_CODES.gdp_growth, DM_CODES.current_account_gdp]) {
+      for (const code of [DM_CODES.govt_debt_gdp, DM_CODES.gdp_growth, DM_CODES.current_account_gdp, DM_CODES.inflation_cpi]) {
         if (isDataMapperValuesUrl(url, code)) return new Response(dmValuesBody(code, {}), { status: 200, headers: h });
       }
       if (/db\.nomics\.world/.test(url)) return new Response(DBN_EMPTY, { status: 200, headers: h });

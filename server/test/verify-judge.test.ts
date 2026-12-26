@@ -123,8 +123,10 @@ test("judge percent-kind: Japan debt 255 vs official 251.2 is close, not mismatc
 });
 
 test("judge: official = 0 uses the absolute guard only", () => {
-  assert.equal(judge(0.03, 0, true, noTol).verdict, "close");
-  assert.equal(judge(0.2, 0, true, noTol).verdict, "mismatch");
+  assert.equal(judge(0.03, 0, true, noTol).verdict, "close", "never a match without the caller's own tolerance");
+  // The documented 0.3 pp band. 0.2 was a mismatch until 1.18.2.
+  assert.equal(judge(0.2, 0, true, noTol).verdict, "close");
+  assert.equal(judge(0.4, 0, true, noTol).verdict, "mismatch");
   assert.equal(judge(0.03, 0, false, noTol).verdict, "close");
 });
 

@@ -33,8 +33,8 @@ function wbFxRow(date: string, value: number) {
 }
 
 const wbFxJam = [
-  { page: 1, pages: 1, per_page: 50, total: 4, sourceid: "2", lastupdated: "2026-07-13" },
-  [wbFxRow("2025", 158.2), wbFxRow("2023", 154.9), wbFxRow("2020", 142.75), wbFxRow("2019", 133.4)],
+  { page: 1, pages: 1, per_page: 50, total: 5, sourceid: "2", lastupdated: "2026-07-13" },
+  [wbFxRow("2025", 158.2), wbFxRow("2023", 154.9), wbFxRow("2022", 153.4), wbFxRow("2020", 142.75), wbFxRow("2019", 133.4)],
 ];
 
 // An economy whose official annual average stops well before Jamaica's, which
@@ -43,9 +43,9 @@ function wbFxRowFor(iso3: string, iso2: string, name: string, date: string, valu
   return { ...wbFxRow(date, value), country: { id: iso2, value: name }, countryiso3code: iso3 };
 }
 
-const wbFxSyr = [
+const wbFxMmr = [
   { page: 1, pages: 1, per_page: 50, total: 2, sourceid: "2", lastupdated: "2026-07-13" },
-  [wbFxRowFor("SYR", "SY", "Syrian Arab Republic", "2022", 2512.5), wbFxRowFor("SYR", "SY", "Syrian Arab Republic", "2021", 1256.0)],
+  [wbFxRowFor("MMR", "MM", "Myanmar", "2022", 2512.5), wbFxRowFor("MMR", "MM", "Myanmar", "2021", 1256.0)],
 ];
 
 type Route = { test: (url: string) => boolean; body: () => string };
@@ -54,7 +54,7 @@ const routes: Route[] = [
   { test: (u) => u.includes("api.frankfurter.dev/v1/currencies"), body: () => JSON.stringify(frankfurterCurrencies) },
   { test: (u) => u.includes("api.frankfurter.dev/v1/2020-06-15"), body: () => JSON.stringify(frankfurterEurUsd20200615) },
   { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/JAM/"), body: () => JSON.stringify(wbFxJam) },
-  { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/SYR/"), body: () => JSON.stringify(wbFxSyr) },
+  { test: (u) => u.includes("api.worldbank.org") && u.includes("PA.NUS.FCRF") && u.includes("/MMR/"), body: () => JSON.stringify(wbFxMmr) },
 ];
 
 beforeEach(() => {
@@ -109,27 +109,25 @@ test("mixed ECB+WB pair with a day date keeps both legs in the same period", asy
   assert.equal(r.citations[1].series_id, "PA.NUS.FCRF");
 });
 
-// --- a cross rate is only as current as its stalest leg ----------------------
+// --- an undated cross rate takes both sides from one year --------------------
 
-test("a bridged pair whose legs end in different years is dated to the stalest leg", async () => {
+test("a bridged pair whose series end in different years uses the latest year they share", async () => {
 
-  const r = await fxConvert(ctx, 100, "JMD", "SYP");
+  const r = await fxConvert(ctx, 100, "JMD", "MMK");
   assert.equal(r.rate_date, "2022", JSON.stringify(r.notes));
-  assert.ok(r.notes.some((n) => /Leg periods differ/.test(n)), JSON.stringify(r.notes));
-  assert.ok(r.notes.some((n) => n.includes("JMD 2025") && n.includes("SYP 2022")), JSON.stringify(r.notes));
+  assert.ok(Math.abs(r.rate - 2512.5 / 153.4) < 1e-6, String(r.rate));
+  assert.ok(r.notes.some((n) => /Both sides are 2022 figures, the latest year they share/.test(n)), JSON.stringify(r.notes));
   assert.deepEqual(
     (r.legs ?? []).map((l) => [l.currency, l.period]),
-    [["JMD", "2025"], ["SYP", "2022"]],
+    [["JMD", "2022"], ["MMK", "2022"]],
   );
 });
 
-test("the stalest leg decides the date whichever way round the pair is asked", async () => {
+test("the shared year decides the date whichever way round the pair is asked", async () => {
 
-  const a = await fxConvert(ctx, 100, "JMD", "SYP");
-  const b = await fxConvert(ctx, 100, "SYP", "JMD");
+  const a = await fxConvert(ctx, 100, "JMD", "MMK");
+  const b = await fxConvert(ctx, 100, "MMK", "JMD");
   assert.equal(a.rate_date, b.rate_date);
-  // The numbers themselves must not move: this change dates the rate, it does
-  // not re-price it.
   assert.ok(Math.abs(a.rate * b.rate - 1) < 1e-6, `${a.rate} x ${b.rate}`);
 });
 

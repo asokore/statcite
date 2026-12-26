@@ -48,10 +48,11 @@ export function dmMetadataBody(entries: Record<string, DmMetaEntry>): string {
   return JSON.stringify({ indicators, api: { version: "1", "output-method": "json" } });
 }
 
-/** The 6 WEO/FM-backed indicator codes + a standard April-2026 metadata table
+/** The 7 WEO/FM-backed indicator codes + a standard April-2026 metadata table
  * matching them, reused across test files so route tables stay short. */
 export const DM_CODES = {
   gdp_growth: "NGDP_RPCH",
+  inflation_cpi: "PCPIPCH",
   current_account_gdp: "BCA_NGDPD",
   govt_debt_gdp: "GGXWDG_NGDP",
   fiscal_balance_gdp: "GGXCNL_NGDP",
@@ -61,6 +62,7 @@ export const DM_CODES = {
 
 export const STANDARD_DM_METADATA = dmMetadataBody({
   NGDP_RPCH: { label: "Real GDP growth", source: "World Economic Outlook (April 2026)", dataset: "WEO" },
+  PCPIPCH: { label: "Inflation rate, average consumer prices", source: "World Economic Outlook (April 2026)", dataset: "WEO" },
   BCA_NGDPD: { label: "Current account balance, percent of GDP", source: "World Economic Outlook (April 2026)", dataset: "WEO" },
   GGXWDG_NGDP: { label: "General government gross debt", source: "World Economic Outlook (April 2026)", dataset: "WEO" },
   GGXCNL_NGDP: { label: "General government net lending/borrowing", source: "World Economic Outlook (April 2026)", dataset: "WEO" },

@@ -197,8 +197,8 @@ function stubDebt(edition: string, dbnomics = true) {
 }
 
 test("one source in the chain is not described as others failing", async () => {
-  stub((url) => (url.includes("worldbank.org") ? wb("FP.CPI.TOTL.ZG", [["2022", 4], ["2023", 3.2]]) : undefined));
-  const r = await compareSources(ctx, "inflation_cpi", "Barbados", "2023");
+  stub((url) => (url.includes("worldbank.org") ? wb("SL.UEM.TOTL.ZS", [["2022", 4], ["2023", 3.2]]) : undefined));
+  const r = await compareSources(ctx, "unemployment_rate", "Barbados", "2023");
   assert.equal(r.results.length, 1);
   const notes = r.notes.join(" ");
   assert.match(notes, /one source for this indicator and economy/);

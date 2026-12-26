@@ -2,17 +2,17 @@
 
 import type { Ctx } from "./core/types.ts";
 import { ToolError, toolErrorCode, type ErrorCode } from "./core/types.ts";
-import { getIndicator, getSeries, searchIndicators, listRegistry, wbIsPrimarySource, compareSources, isDisabledDef, isFixedGeographyDef } from "./core/series.ts";
+import { getIndicator, getSeries, searchIndicators, listRegistry, wbIsPrimarySource, compareSources, isDisabledDef, isFixedGeographyDef, HELD_BACK } from "./core/series.ts";
 import { countrySnapshot } from "./core/snapshot.ts";
 import { inflationAdjust } from "./core/inflation.ts";
 import { fxConvert } from "./core/fx.ts";
 import { USD_PEGS } from "./core/pegs.ts";
 import { verifyStat, type VerifyResult } from "./core/verify.ts";
 import { SOURCES } from "./core/sources.ts";
-import { resolveCountry } from "./core/countries.ts";
-import { INDICATORS, searchIndicatorDefs } from "./core/indicators.ts";
+import { countryInText, resolveCountry } from "./core/countries.ts";
+import { INDICATORS, getIndicatorDef, searchIndicatorDefs, uncoveredTopicNote } from "./core/indicators.ts";
 import { ECCU_ISO3, eccbRelated } from "./core/eccb-related.ts";
-import { CARIBSTAT_ENABLED, PROVIDER_HOME, searchCaribstat } from "./adapters/caribstat.ts";
+import { CARIBSTAT_ENABLED, PROVIDER_HOME, eccbGeographyIn, searchCaribstat } from "./adapters/caribstat.ts";
 import { parseTransform } from "./core/transforms.ts";
 import { UpstreamError, ShapeError, claimsStillWaiting, claimsWaiting, hostStateOf } from "./core/upstream.ts";
 import { recordUsage, indicatorLabel, countryLabel, verdictLabel, type Outcome, seriesIdCountry } from "./core/analytics.ts";
@@ -117,15 +117,60 @@ function str(args: Json, key: string, required = true): string {
   return v;
 }
 
-function num(args: Json, key: string, required = true): number {
-  const v = args[key];
-  if (v == null) {
-    if (required) throw new ToolError(`Missing required parameter '${key}'.`);
-    return NaN;
+/**
+ * The one reading of a number a caller sent, for MCP, REST and claim objects.
+ *
+ * undefined means absent, which includes a blank string. null means present but
+ * not a number. Number() alone reads "", [] and false as 0 and true as 1, so a
+ * blank spreadsheet cell was judged as a claim of 0 and came back "mismatch".
+ */
+export function readNumber(v: unknown): number | null | undefined {
+  if (v == null) return undefined;
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (s === "") return undefined;
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+    v = Number(s);
   }
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) throw new ToolError(`Parameter '${key}' must be a number.`);
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** A year bound, read the same way on MCP and REST. undefined means absent and
+ * null means it is not a 4-digit year. */
+export function readYear(v: unknown): string | null | undefined {
+  const n = readNumber(v);
+  if (n == null) return n;
+  return Number.isInteger(n) && n >= 1000 && n <= 9999 ? String(n) : null;
+}
+
+/** Case, spaces and hyphens folded to the form registry keys use. */
+export function foldIndicatorKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
+
+/** The registry key an indicator argument names, however it was typed. Anything
+ * else, such as an explicit series id or an unknown key, is returned as sent. */
+export function indicatorKey(raw: string): string {
+  const key = foldIndicatorKey(raw);
+  return getIndicatorDef(key) ? key : raw;
+}
+
+function optNum(args: Json, key: string): number | undefined {
+  const n = readNumber(args[key]);
+  if (n === null) throw new ToolError(`Parameter '${key}' must be a number.`);
   return n;
+}
+
+function num(args: Json, key: string): number {
+  const n = optNum(args, key);
+  if (n === undefined) throw new ToolError(`Missing required parameter '${key}'.`);
+  return n;
+}
+
+function year(args: Json, key: string): string | undefined {
+  const y = readYear(args[key]);
+  if (y === null) throw new ToolError(`Parameter '${key}' must be a 4-digit year.`, undefined, "invalid_parameter");
+  return y;
 }
 
 const TRANSFORMS = ["none", "yoy", "pct_change", "index"];
@@ -167,13 +212,9 @@ function claimStr(claim: Json, index: number, key: string, required: boolean, hi
 }
 
 function claimNum(claim: Json, index: number, key: string, required: boolean, hint: string): number | undefined {
-  const v = claim[key];
-  if (v == null) {
-    if (required) throw new ToolError(`claims[${index}].${key} is required, ${hint}`);
-    return undefined;
-  }
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) throw new ToolError(`claims[${index}].${key} must be a number, ${hint}`);
+  const n = readNumber(claim[key]);
+  if (n === undefined && required) throw new ToolError(`claims[${index}].${key} is required, ${hint}`);
+  if (n === null) throw new ToolError(`claims[${index}].${key} must be a number, ${hint}`);
   return n;
 }
 
@@ -356,7 +397,7 @@ export async function runVerifyClaims(ctx: Ctx, claimsRaw: unknown, strictSource
   };
   claimsWaiting(hostStateOf(ctx), later + waiting.size);
   const unchecked = new Set<ClaimSpec>();
-  const params = (claim: ClaimSpec) => ({ ...claim, strict_source: strictSource });
+  const params = (claim: ClaimSpec) => ({ ...claim, indicator: indicatorKey(claim.indicator), strict_source: strictSource });
   const results = await mapLimit(claims, CLAIM_CONCURRENCY, async (claim): Promise<ClaimResult> => {
     try {
       return { ok: true, claim, verification: await verifyStat(ctx, params(claim), { answered: () => done(claim), unchecked: () => unchecked.add(claim) }) };
@@ -374,20 +415,36 @@ export async function runVerifyClaims(ctx: Ctx, claimsRaw: unknown, strictSource
   });
   const summary = { total: claims.length, match: 0, close: 0, mismatch: 0, cannot_verify: 0, error: 0 };
   let projections = 0;
+  let bankFuture = 0;
   for (const r of results) {
     if (r.ok) {
       summary[r.verification.verdict] += 1;
       // Only judged verdicts count as "verified against" a projection — a demoted
       // cannot_verify can carry is_projection=true without having been verified.
-      if (r.verification.is_projection && r.verification.verdict !== "cannot_verify") projections += 1;
+      if (r.verification.is_projection && r.verification.verdict !== "cannot_verify") {
+        // The ECCB's shaded periods are not an IMF projection, so they are counted apart.
+        if (r.verification.series.id.startsWith("caribstat/")) bankFuture += 1;
+        else projections += 1;
+      }
     } else {
       summary.error += 1;
     }
   }
   const out: VerifyClaimsResult = { summary, results };
-  if (projections > 0) out.note = `${projections} claim(s) verified against IMF WEO/Fiscal Monitor projections, not outturns.`;
+  const notes: string[] = [];
+  if (projections > 0) notes.push(`${projections} claim(s) verified against IMF WEO/Fiscal Monitor projections, not outturns.`);
+  if (bankFuture > 0) notes.push(`${bankFuture} claim(s) verified against periods the ECCB shades as future data, not final figures.`);
+  if (notes.length) out.note = notes.join(" ");
   return out;
 }
+
+/** What a query says when the ECCB series that stands in for a registry key
+ * would answer it. External debt has its own row, so the debt ratio does not. */
+const ECCB_ANSWERS: Record<string, RegExp> = {
+  govt_debt_gdp: /^(?!.*\bexternal\b).*\bdebts?\b/is,
+  inflation_cpi: /\b(inflation|cpi|hicp|prices?|cost of living)\b/i,
+  gdp_growth: /\b(growth|gdp|econom(y|ic)|output)\b/i,
+};
 
 export const TOOLS: ToolDef[] = [
   {
@@ -419,9 +476,9 @@ export const TOOLS: ToolDef[] = [
     outputSchema: SERIES_OUTPUT_SCHEMA,
     handler: async (ctx, args) => {
       const latestOnly = args.latest_only === true;
-      const result = await getIndicator(ctx, str(args, "indicator"), str(args, "country"), {
-        start: args.start_year != null ? String(num(args, "start_year")) : undefined,
-        end: args.end_year != null ? String(num(args, "end_year")) : undefined,
+      const result = await getIndicator(ctx, indicatorKey(str(args, "indicator")), str(args, "country"), {
+        start: year(args, "start_year"),
+        end: year(args, "end_year"),
         transform: parseTransform(args.transform),
         limit: latestOnly ? 1 : 80,
         strictSource: args.strict_source === true,
@@ -444,12 +501,12 @@ export const TOOLS: ToolDef[] = [
         country: { type: "string", description: "Country for registry indicators / World Bank series." },
         period: { type: "string", description: "Period of the claim, usually a year: '2024'." },
         claimed_value: { type: "number", description: "The value as claimed (in the series' own units)." },
-        tolerance_abs: { type: "number", description: "Optional absolute tolerance in series units (e.g. 0.1 percentage points)." },
-        tolerance_pct: { type: "number", description: "Optional relative tolerance in percent." },
+        tolerance_abs: { type: "number", minimum: 0, description: "Optional absolute tolerance in series units (e.g. 0.1 percentage points)." },
+        tolerance_pct: { type: "number", minimum: 0, description: "Optional relative tolerance in percent." },
         strict_source: {
           type: "boolean",
           description:
-            "Reproducibility mode: never verify against a fallback source, error instead if the primary source fails. StatCite's stored copy of the primary itself can still be used, marked stored_copy=true. Default false; without it, a verify served from a transient-failure fallback returns cannot_verify with the fallback value as indicative (fallback_used=true), while a fallback for a series the primary permanently lacks (e.g. Taiwan in WDI) is judged normally with disclosure.",
+            "Reproducibility mode: never verify against a fallback source, error instead if the primary source fails. A year the primary has no figure for returns cannot_verify. StatCite's stored copy of the primary itself can still be used, marked stored_copy=true. Default false. Without it, a verify served from a transient-failure fallback returns cannot_verify with the fallback value as indicative (fallback_used=true), while a fallback for a series the primary permanently lacks (e.g. Taiwan in WDI), or for a year the World Bank has no figure for, is judged normally with disclosure.",
         },
         as_of: {
           type: "string",
@@ -490,12 +547,12 @@ export const TOOLS: ToolDef[] = [
     },
     handler: async (ctx, args) =>
       verifyStat(ctx, {
-        indicator: str(args, "indicator"),
+        indicator: indicatorKey(str(args, "indicator")),
         country: str(args, "country", false) || undefined,
         period: str(args, "period"),
         claimed_value: num(args, "claimed_value"),
-        tolerance_abs: args.tolerance_abs != null ? num(args, "tolerance_abs") : undefined,
-        tolerance_pct: args.tolerance_pct != null ? num(args, "tolerance_pct") : undefined,
+        tolerance_abs: optNum(args, "tolerance_abs"),
+        tolerance_pct: optNum(args, "tolerance_pct"),
         strict_source: args.strict_source === true,
         as_of: str(args, "as_of", false) || undefined,
       }, { answered: () => claimsWaiting(hostStateOf(ctx), claimsStillWaiting(hostStateOf(ctx)) - 1) }),
@@ -523,8 +580,8 @@ export const TOOLS: ToolDef[] = [
               country: { type: "string", description: "Country for registry indicators / World Bank series." },
               period: { type: "string", description: "Period of the claim, usually a year: '2024'." },
               claimed_value: { type: "number", description: "The value as claimed (in the series' own units)." },
-              tolerance_abs: { type: "number", description: "Optional absolute tolerance in series units (e.g. 0.1 percentage points)." },
-              tolerance_pct: { type: "number", description: "Optional relative tolerance in percent." },
+              tolerance_abs: { type: "number", minimum: 0, description: "Optional absolute tolerance in series units (e.g. 0.1 percentage points)." },
+              tolerance_pct: { type: "number", minimum: 0, description: "Optional relative tolerance in percent." },
               as_of: {
                 type: "string",
                 description:
@@ -538,7 +595,7 @@ export const TOOLS: ToolDef[] = [
         strict_source: {
           type: "boolean",
           description:
-            "Reproducibility mode for the whole batch: never verify any claim against a fallback source, such claims error in place instead. Default false; without it, a claim served from a transient-failure fallback returns cannot_verify with the fallback value as indicative rather than a match/mismatch verdict.",
+            "Reproducibility mode for the whole batch: never verify any claim against a fallback source. A claim whose primary source fails errors in place, and a year that source has no figure for returns cannot_verify. Default false. Without it, a claim served from a transient-failure fallback returns cannot_verify with the fallback value as indicative, while a year the World Bank has no figure for is judged against the IMF's, with disclosure.",
         },
       },
       required: ["claims"],
@@ -594,10 +651,10 @@ export const TOOLS: ToolDef[] = [
     },
     outputSchema: SERIES_OUTPUT_SCHEMA,
     handler: async (ctx, args) =>
-      getSeries(ctx, str(args, "series_id"), {
+      getSeries(ctx, indicatorKey(str(args, "series_id")), {
         country: str(args, "country", false) || undefined,
-        start: args.start_year != null ? String(num(args, "start_year")) : undefined,
-        end: args.end_year != null ? String(num(args, "end_year")) : undefined,
+        start: year(args, "start_year"),
+        end: year(args, "end_year"),
         transform: parseTransform(args.transform),
         limit: args.latest_only === true ? 1 : 120,
         strictSource: args.strict_source === true,
@@ -615,19 +672,22 @@ export const TOOLS: ToolDef[] = [
       additionalProperties: false,
     },
     handler: async (ctx, args) => {
-      const found = await searchIndicators(ctx, str(args, "query"));
+      const query = str(args, "query");
+      const found = await searchIndicators(ctx, query);
+      const notes = [uncoveredTopicNote("mcp", found.results)].filter(Boolean);
       // search_indicators is the ONLY MCP path that enumerates the registry, so
       // a silent cap here makes 40 keys unreachable: an agent searching "gdp"
       // saw 8 of 20 matches and reasonably concluded there was no
       // tax_revenue_gdp indicator.
+      if (found.truncated) {
+        notes.push("Registry matches were capped for readability. The full 48-key registry is available as the statcite://registry/indicators resource or GET /v1/indicators.");
+      }
       return {
-        query: str(args, "query"),
+        query,
         results: found.results,
         total_indicator_matches: found.total_indicator_matches,
         truncated: found.truncated,
-        ...(found.truncated
-          ? { note: "Registry matches were capped for readability. The full 48-key registry is available as the statcite://registry/indicators resource or GET /v1/indicators." }
-          : {}),
+        ...(notes.length ? { note: notes.join(" ") } : {}),
       };
     },
   },
@@ -646,7 +706,7 @@ export const TOOLS: ToolDef[] = [
       required: ["indicator", "country"],
       additionalProperties: false,
     },
-    handler: async (ctx, args) => compareSources(ctx, str(args, "indicator"), str(args, "country"), str(args, "period", false) || undefined),
+    handler: async (ctx, args) => compareSources(ctx, indicatorKey(str(args, "indicator")), str(args, "country"), str(args, "period", false) || undefined),
   },
   {
     name: "country_snapshot",
@@ -687,7 +747,7 @@ export const TOOLS: ToolDef[] = [
     name: "fx_convert",
     title: "Convert currencies with official reference rates",
     description:
-      `Convert an amount between currencies using ECB daily reference rates (~30 majors, any date since 1999), the legal US dollar peg for currencies with a sourced hard peg (${USD_PEGS.map((p) => p.currency).join(", ")}), which is exact and cites the issuing authority, or, for ~90 other currencies (JMD, KES, …), official annual-average rates from the World Bank. With the method and citations stated explicitly. Pass date='YYYY-MM-DD' for daily or 'YYYY' for annual-average conversion. Beside the numeric rate, rate_decimal gives the rate as a decimal string (the upstream ECB figure, or a computed rate rounded once to at least 12 significant digits), and on a bridged rate each leg names its kind (identity, peg, ecb or wb).`,
+      `Convert an amount between currencies using ECB daily reference rates (~30 majors, any date since 1999), the legal US dollar peg for currencies with a sourced hard peg (${USD_PEGS.map((p) => p.currency).join(", ")}), which is exact and cites the issuing authority, or, for ~90 other currencies (JMD, KES, …), official annual-average rates from the World Bank. With the method and citations stated explicitly. Pass date='YYYY-MM-DD' for daily or 'YYYY' for annual-average conversion. With no date, a pair that needs an annual average takes both sides from the latest year they share. Beside the numeric rate, rate_decimal gives the rate as a decimal string (the upstream ECB figure, or a computed rate rounded once to at least 12 significant digits), and on a bridged rate each leg names its kind (identity, peg, ecb or wb).`,
     inputSchema: {
       type: "object",
       properties: {
@@ -740,16 +800,9 @@ export const TOOLS: ToolDef[] = [
     },
     handler: async (ctx, args) => {
       const query = str(args, "query");
-      // Cap tokens (CPU budget) and resolve countries strictly: no unknown-code
-      // pass-through, and lowercase 2/3-letter words ("in", "gdp") never match codes.
-      const tokens = query.split(/\s+/).filter(Boolean).slice(0, 12);
-      let country: ReturnType<typeof resolveCountry> = null;
-      for (let n = Math.min(4, tokens.length); n >= 1 && !country; n--) {
-        for (let i = 0; i + n <= tokens.length && !country; i++) {
-          const cand = tokens.slice(i, i + n).join(" ");
-          if (cand.length >= 2) country = resolveCountry(cand, { strict: true });
-        }
-      }
+      // "Eastern Caribbean" and "OECS" name no country, and the World figure does
+      // not answer them. The currency union is the aggregate StatCite serves.
+      const country = countryInText(query) ?? (eccbGeographyIn(query) === "XCU" ? resolveCountry("XCU") : null);
       // Deep-research clients call search, then fetch every id it returns. An
       // id for a permanently-disabled key, or for a geography-locked key
       // outside its scope, is GUARANTEED to fail on that follow-up call: the
@@ -768,17 +821,36 @@ export const TOOLS: ToolDef[] = [
       // Neither the World Bank nor the WEO covers Anguilla or Montserrat. Of the
       // registry only the Fiscal Monitor keys answer for them (all 48 keys
       // checked live 2026-12-16), so the rest become the central bank's own
-      // series where there is one and are left out where there is none.
-      const eccbOnly = country !== null && ["AIA", "MSR"].includes(country.iso3);
+      // series where there is one and are left out where there is none. No source
+      // but the central bank answers for the currency union (XCU).
+      const eccbOnly = country !== null && ["AIA", "MSR", "XCU"].includes(country.iso3);
+      // A registry key is read as its words: "inflation_cpi" says inflation.
+      const plain = query.replace(/_/g, " ");
+      // The euro area's own series answers for another economy than the one named,
+      // so it goes last, behind that economy's inflation, and only when the query
+      // asks about inflation. "Jamaica land area" matched it on "area".
+      if (country !== null && country.iso3 !== "EMU") {
+        const own = matches.filter((m) => !isFixedGeographyDef(m.def));
+        const euro = matches.filter((m) => isFixedGeographyDef(m.def) && ECCB_ANSWERS.inflation_cpi.test(plain));
+        matches.splice(0, matches.length, ...(own.length || !euro.length ? own : searchIndicatorDefs("inflation_cpi", 1)), ...euro);
+      }
+      const answers = (m: (typeof matches)[number]) => ECCB_ANSWERS[m.def.key]?.test(plain) ?? false;
+      const bestAnswer = matches.find(answers)?.score;
       for (const m of matches) {
-        if (eccbOnly && !isFixedGeographyDef(m.def) && m.def.datamapper?.[1] !== "FM") {
-          const s = CARIBSTAT_ENABLED ? eccbRelated(m.def.key, country!.iso3)?.series[0] : undefined;
+        if (eccbOnly && !isFixedGeographyDef(m.def) && (country!.iso3 === "XCU" || m.def.datamapper?.[1] !== "FM")) {
+          // A series stands in for its key only when the query asks for what it
+          // measures, and only for the best such key. Inflation matches "GDP
+          // growth" through "price growth", and debt matches "government
+          // revenue", so a weaker match brought the wrong topic as the only answer.
+          const asked = answers(m) && m.score === bestAnswer;
+          const s = CARIBSTAT_ENABLED && asked ? eccbRelated(m.def.key, country!.iso3)?.series[0] : undefined;
           if (s) add({ id: s.id, title: `${s.label}, ${country!.name}`, url: PROVIDER_HOME.eccb });
           continue;
         }
         const geo = isFixedGeographyDef(m.def) ? euroArea : country;
         const iso = geo?.iso3 ?? "WLD";
-        const cname = geo?.name ?? "World";
+        // Only id, title and url are allowed here, so the title says it.
+        const cname = geo?.name ?? "World (no country recognised in the query)";
         add({
           id: `indicator/${m.def.key}/${iso}`,
           title: `${m.def.label}, ${cname}`,
@@ -805,7 +877,7 @@ export const TOOLS: ToolDef[] = [
       if (results.length === 0) {
         results.push({
           id: "help/indicators",
-          title: "StatCite indicator registry (list of available indicators)",
+          title: "No curated indicator answers this query. Fetch this for the list, and for the route to any World Bank series",
           url: `${ctx.baseUrl}/docs#indicators`,
         });
       }
@@ -842,7 +914,7 @@ export const TOOLS: ToolDef[] = [
         return {
           id,
           title: "StatCite indicator registry",
-          text: `Indicators available via get_indicator/verify_stat:\n${lines.join("\n")}`,
+          text: `Indicators available via get_indicator/verify_stat:\n${lines.join("\n")}\n\nA topic missing from this list may still be served. Any World Bank WDI code works through get_series(series_id='worldbank/CODE', country='ISO3').`,
           url: `${ctx.baseUrl}/docs#indicators`,
           metadata: { count: lines.length },
         };
@@ -864,7 +936,8 @@ export const TOOLS: ToolDef[] = [
         ...obsLines,
         "",
         `CITATION: ${result.citation.citation_text}`,
-        ...result.notes.map((n) => `NOTE: ${n}`),
+        // This tool takes no years, so the note on a cut list names the one that does.
+        ...result.notes.map((n) => `NOTE: ${n.startsWith(HELD_BACK) ? n.replace("Ask again with", `Ask ${m ? "get_indicator" : "get_series"} with`) : n}`),
       ].join("\n");
       return {
         id,
@@ -901,7 +974,7 @@ function describeCall(name: string, args: Json, result?: unknown): { indicator?:
     }
   }
   return {
-    indicator: indicatorLabel(indicatorRaw),
+    indicator: indicatorLabel(typeof indicatorRaw === "string" && indicatorRaw.length <= MAX_STR_LEN ? indicatorKey(indicatorRaw) : indicatorRaw),
     country: countryLabel(countryRaw),
     verdict: verdictLabel(r?.verdict),
   };

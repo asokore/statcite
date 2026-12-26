@@ -142,12 +142,12 @@ function readGroupAttributes(root: any, structure: any, seriesKey: string): Reco
   return out;
 }
 
-function buildUrl(provider: SdmxProvider, flow: string, key: string, lastN: number, attributes = false): string {
+function buildUrl(provider: SdmxProvider, flow: string, key: string, lastN: number | undefined, attributes = false): string {
   if (provider === "BIS") {
     // The documented contract is the Accept header; `format=sdmx-json` also
     // works but appears nowhere in the official OpenAPI spec, so it could
     // vanish without notice. We send both: the header is authoritative.
-    return `https://stats.bis.org/api/v2/data/dataflow/BIS/${flow}/1.0/${key}?lastNObservations=${lastN}&format=sdmx-json`;
+    return `https://stats.bis.org/api/v2/data/dataflow/BIS/${flow}/1.0/${key}?${lastN ? `lastNObservations=${lastN}&` : ""}format=sdmx-json`;
   }
   if (provider === "IMF") {
     // `flow` carries agency, flow id and version ("IMF.RES/WEO_2025_OCT_VINTAGE/1.0.0")
@@ -157,7 +157,7 @@ function buildUrl(provider: SdmxProvider, flow: string, key: string, lastN: numb
     // the vendor media type BIS uses returns XML here, and ;version=2.0.0 500s.
     return `https://api.imf.org/external/sdmx/3.0/data/dataflow/${flow}/${key}?format=sdmx-json${attributes ? "&attributes=all" : ""}`;
   }
-  return `https://data-api.ecb.europa.eu/service/data/${flow}/${key}?format=jsondata&lastNObservations=${lastN}`;
+  return `https://data-api.ecb.europa.eu/service/data/${flow}/${key}?format=jsondata${lastN ? `&lastNObservations=${lastN}` : ""}`;
 }
 
 /** Months of tolerated lag before a series is called stale, by frequency
@@ -181,15 +181,20 @@ const hasValue = (d: unknown) => {
   return Object.values(first?.observations ?? {}).some((o) => Array.isArray(o) && o[0] != null && o[0] !== "");
 };
 
+/** Observations read unless the whole history is asked for: five years of months. */
+export const SDMX_RECENT = 60;
+
 export async function fetchSdmxSeries(
   provider: SdmxProvider,
   flow: string,
   key: string,
-  opts: { lastN?: number; now?: Date; ttlSeconds?: number; attributes?: boolean; hostState?: Map<string, number>; copies?: CopyStore; skipSpent?: boolean; countIn?: Map<string, number> } = {},
+  /** `full` reads the whole published history. On 2026-12-26 that was 67 KB for the
+   * euro-area HICP, against 12 KB for the last 60 months, and took five times as
+   * long to parse, so only a caller who needs an older period asks for it. */
+  opts: { full?: boolean; now?: Date; ttlSeconds?: number; attributes?: boolean; hostState?: Map<string, number>; copies?: CopyStore; skipSpent?: boolean; countIn?: Map<string, number> } = {},
 ): Promise<SdmxSeries> {
-  const lastN = opts.lastN ?? 60;
   const withAttributes = provider === "IMF" && opts.attributes === true;
-  const apiUrl = buildUrl(provider, flow, key, lastN, withAttributes);
+  const apiUrl = buildUrl(provider, flow, key, opts.full ? undefined : SDMX_RECENT, withAttributes);
   const body = await fetchJson(apiUrl, {
     ttlSeconds: opts.ttlSeconds ?? 3600,
     timeoutMs: 8000,

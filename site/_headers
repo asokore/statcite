@@ -91,6 +91,9 @@
 /docs
   Cache-Control: public, max-age=300
 
+/guide
+  Cache-Control: public, max-age=300
+
 /bench
   Cache-Control: public, max-age=300
 

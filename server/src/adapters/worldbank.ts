@@ -43,6 +43,22 @@ const PATIENCE_MS = 25_000;
  * list of nulls, and neither may replace a copy that holds figures. */
 const hasRows = (d: unknown) => Array.isArray(d) && Array.isArray(d[1]) && d[1].some((r: Partial<WbRow> | null) => r?.value != null);
 
+/** True when the World Bank gave a whole answer. A body that is empty, or shorter
+ * than its own header says, is a fault at the source: it is asked again, and is
+ * neither kept nor read as "nothing is published". The real "no data" reply
+ * states total 0 (Taiwan and Anguilla, read live 2026-12-26). */
+function isWholeAnswer(d: unknown): boolean {
+  if (!Array.isArray(d)) return false;
+  const head = d[0] as { message?: Array<{ key?: string; value?: string }>; total?: unknown; per_page?: unknown } | null | undefined;
+  if (!head || typeof head !== "object") return false;
+  // A refusal is an answer, unless it says the service is out.
+  if (Array.isArray(head.message)) return !head.message.some((m) => /unavailable/i.test(`${m?.key ?? ""} ${m?.value ?? ""}`));
+  const rows = Array.isArray(d[1]) ? d[1].length : 0;
+  if (head.total == null) return rows > 0;
+  const total = Number(head.total);
+  return rows >= (head.per_page == null ? total : Math.min(total, Number(head.per_page)));
+}
+
 const copyUse = (store: CopyStore | undefined) => (store ? { store, holds: hasRows } : undefined);
 
 export interface WbSeries {
@@ -126,7 +142,7 @@ export async function fetchWbSeries(
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicatorId)}?${params}`;
   let parsed: ReturnType<typeof parseEnvelope>;
   const known = NOT_WB_ECONOMIES.has(countryCode.toUpperCase());
-  const data = known ? undefined : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
+  const data = known ? undefined : await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies), validate: isWholeAnswer });
   try {
     if (known) throw notPublishedError(apiUrl, countryCode, indicatorId);
     parsed = parseEnvelope(data, apiUrl, { countryCode, indicatorId, countryUnverified: opts.countryUnverified });
@@ -179,7 +195,7 @@ export async function fetchWbMulti(
   if (opts.mrv) params.set("mrv", String(opts.mrv));
   const joined = indicatorIds.map(encodeURIComponent).join(";");
   const apiUrl = `${BASE}/country/${encodeURIComponent(countryCode)}/indicator/${joined}?${params}`;
-  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies) });
+  const data = await fetchJson(apiUrl, { ttlSeconds: 21600, hostState: opts.hostState, patienceMs: PATIENCE_MS, copies: copyUse(opts.copies), validate: isWholeAnswer });
   const { meta, rows } = parseEnvelope(data, apiUrl, { countryCode, indicatorId: indicatorIds.join(";") });
   const out = new Map<string, WbSeries>();
   for (const r of rows) {

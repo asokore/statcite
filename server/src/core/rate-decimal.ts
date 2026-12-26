@@ -72,28 +72,46 @@ export function decimalFromFraction(num: bigint, den: bigint): string | undefine
 }
 
 /** One side of a USD bridge as the figures were received: US dollars over
- * local units. A World Bank leg is 1 over the published units per dollar. */
+ * local units. A World Bank leg is 1 over the published units per dollar.
+ * `scale` multiplies the units, for a figure published in another unit of the
+ * same money: 1,000 old leones to the new one, 1.95583 leva to the euro. */
 export interface LegFigures {
   usd: number;
   units: number;
+  scale?: number;
 }
 
 /** R2 for a bridge: (from.usd / from.units) / (to.usd / to.units), as one
  * exact fraction. */
 export function bridgeDecimal(from: LegFigures, to: LegFigures): string | undefined {
-  const parts = [from.usd, to.units, from.units, to.usd].map(fractionOf);
+  const parts = [from.usd, to.units, to.scale ?? 1, from.units, from.scale ?? 1, to.usd].map(fractionOf);
   if (parts.some((p) => p === undefined)) return undefined;
-  const [a, b, c, d] = parts as Fraction[];
-  return decimalFromFraction(a.num * b.num * c.den * d.den, a.den * b.den * c.num * d.num);
+  const [a, b, bs, c, cs, d] = parts as Fraction[];
+  return decimalFromFraction(a.num * b.num * bs.num * c.den * cs.den * d.den, a.den * b.den * bs.den * c.num * cs.num * d.num);
 }
 
-/** R2 for an average: the exact sum over the count. */
-export function averageDecimal(values: Array<number | null | undefined>): string | undefined {
+/** A binary result rounded for display to `places` decimal places, unless that
+ * would leave a small figure with fewer than 6 significant digits. Then it
+ * keeps 8. toFixed(6) turned a factor of 3.372e-7 into 0. */
+export function roundFigure(n: number, places: number): number {
+  return n !== 0 && Math.abs(n) < 10 ** (5 - places) ? Number(n.toPrecision(8)) : Number(n.toFixed(places));
+}
+
+/** A figure for a printed method line: 10 significant digits, never in
+ * exponent form, so that working through the line gives the rate it states. */
+export function methodFigure(n: number): string {
+  const r = Number(n.toPrecision(10));
+  return plainDecimal(r) ?? String(r);
+}
+
+/** R2 for an average: the exact sum over the count, times `times` over `over`
+ * when the average is wanted in another unit of the same money. */
+export function averageDecimal(values: Array<number | null | undefined>, times = 1, over = 1): string | undefined {
   if (values.length === 0) return undefined;
-  const parts = values.map(fractionOf);
+  const parts = [times, over, ...values].map(fractionOf);
   if (parts.some((p) => p === undefined)) return undefined;
-  const fr = parts as Fraction[];
+  const [t, o, ...fr] = parts as Fraction[];
   const den = fr.reduce((m, p) => (p.den > m ? p.den : m), 1n);
   const sum = fr.reduce((s, p) => s + p.num * (den / p.den), 0n);
-  return decimalFromFraction(sum, den * BigInt(values.length));
+  return decimalFromFraction(sum * t.num * o.den, den * BigInt(values.length) * t.den * o.num);
 }

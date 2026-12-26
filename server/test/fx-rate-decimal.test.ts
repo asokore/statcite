@@ -43,6 +43,7 @@ function wbBody(iso3: string, iso2: string, name: string, value: number) {
 const routes: Array<{ test: (u: string) => boolean; body: string }> = [
   { test: (u) => u.includes("frankfurter.dev/v1/currencies"), body: JSON.stringify(frankfurterCurrencies) },
   { test: (u) => u.includes("frankfurter.dev/v1/latest?base=EUR&symbols=USD"), body: '{"base":"EUR","date":"2026-11-13","rates":{"USD":1.0857}}' },
+  { test: (u) => u.includes("frankfurter.dev/v1/2025-06-16?base=EUR&symbols=USD"), body: '{"base":"EUR","date":"2025-06-16","rates":{"USD":1.0857}}' },
   { test: (u) => u.includes("frankfurter.dev/v1/2024-01-02?base=EUR&symbols=USD"), body: '{"base":"EUR","date":"2024-01-02","rates":{"USD":1.0850}}' },
   { test: (u) => u.includes("frankfurter.dev/v1/2024-01-03?base=EUR&symbols=GBP"), body: '{"base":"EUR","date":"2024-01-03","rates":{"GBP":0.00000065}}' },
   { test: (u) => u.includes("frankfurter.dev/v1/2024-01-04?base=EUR&symbols=GBP"), body: '{"base":"EUR","date":"2024-01-04","rates":{"GBP":0}}' },
@@ -72,7 +73,7 @@ const routes: Array<{ test: (u: string) => boolean; body: string }> = [
   { test: (u) => u.includes("api.worldbank.org") && u.includes("/KEN/"), body: wbBody("KEN", "KE", "Kenya", 139.74) },
   // 1 / 0.262144 is exactly 3.814697265625, a tie at 11 places.
   { test: (u) => u.includes("api.worldbank.org") && u.includes("/GHA/"), body: wbBody("GHA", "GH", "Ghana", 0.262144) },
-  { test: (u) => u.includes("api.worldbank.org") && u.includes("/SYR/"), body: wbBody("SYR", "SY", "Syrian Arab Republic", 0) },
+  { test: (u) => u.includes("api.worldbank.org") && u.includes("/MMR/"), body: wbBody("MMR", "MM", "Myanmar", 0) },
 ];
 
 beforeEach(() => {
@@ -144,7 +145,7 @@ test("row 9b: W to dollar is one third, from the published 3, not its binary rec
 });
 
 test("row 8: ECB plus World Bank is mixed, marked ecb and wb, and filled by R2", async () => {
-  const r = await fxConvert(ctx, 1, "EUR", "KES");
+  const r = await fxConvert(ctx, 1, "EUR", "KES", "2025-06-16");
   assert.equal(r.precision, "mixed");
   assert.deepEqual(kinds(r), ["ecb", "wb"]);
   assert.equal(r.rate_decimal, "151.715718", "1.0857 x 139.74 exactly");
@@ -224,7 +225,7 @@ test("identical currencies give rate_decimal 1", async () => {
 test("every rate_decimal returned above matches the grammar and is never 0", async () => {
   const calls: Array<[string, string, string?]> = [
     ["EUR", "USD"], ["EUR", "USD", "2024-01-02"], ["EUR", "GBP", "2024-01-03"], ["EUR", "USD", "2023"], ["EUR", "USD", "2021"],
-    ["USD", "JMD"], ["JMD", "USD"], ["EUR", "KES"], ["KES", "USD"], ["GHS", "USD"],
+    ["USD", "JMD"], ["JMD", "USD"], ["EUR", "KES", "2025-06-16"], ["KES", "USD"], ["GHS", "USD"],
     ["USD", "BBD"], ["BBD", "XCD"], ["XCD", "BBD"], ["EUR", "BBD"], ["EUR", "EUR"],
   ];
   for (const [from, to, date] of calls) {
@@ -300,10 +301,10 @@ test("an ECB answer with no USD figure gives a clear error on the USD bridge", a
 });
 
 test("a zero figure on either side of a bridge gives a clear error, never an infinite rate", async () => {
-  for (const [from, to] of [["SYP", "USD"], ["USD", "SYP"], ["SYP", "BBD"], ["BBD", "SYP"]]) {
+  for (const [from, to] of [["MMK", "USD"], ["USD", "MMK"], ["MMK", "BBD"], ["BBD", "MMK"]]) {
     await assert.rejects(fxConvert(ctx, 1, from, to), (e: Error) => {
       assert.equal(e.constructor.name, "ToolError", `${from}→${to} ${e.constructor.name}: ${e.message}`);
-      assert.match(e.message, /No usable rate for SYP: the World Bank figure for 2025 is 0\./);
+      assert.match(e.message, /No usable rate for MMK: the World Bank figure for 2025 is 0\./);
       return true;
     });
   }
@@ -328,7 +329,7 @@ test("a negative ECB figure on a bridge gives a clear error", async () => {
 });
 
 test("kind and rate_decimal add fields and change none", async () => {
-  const r = await fxConvert(ctx, 100, "EUR", "KES");
+  const r = await fxConvert(ctx, 100, "EUR", "KES", "2025-06-16");
   assert.deepEqual(Object.keys(r.legs![0]).sort(), ["currency", "kind", "period", "source", "usd_per_unit"]);
   assert.equal(r.legs![1].usd_per_unit, 1 / 139.74);
   assert.equal(r.rate, 151.715718);

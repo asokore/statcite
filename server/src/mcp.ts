@@ -48,7 +48,7 @@ import { readBodyCapped, MAX_BODY_BYTES } from "./body.ts";
 import { quoteInput, promptArgText } from "./core/text.ts";
 import { CITATION_CARD_URI, CITATION_CARD_HTML, MCP_APP_MIME, CARD_TOOLS } from "./ui/citation-card.ts";
 
-export const SERVER_VERSION = "1.18.1";
+export const SERVER_VERSION = "1.19.0";
 
 /** Session-era revisions: opened with `initialize`, negotiated once. */
 export const LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
