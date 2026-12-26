@@ -51,8 +51,17 @@ export const BANDS = {
   },
 };
 
-/** Threshold when the official value is exactly 0 (mirrors server judge()). */
+/** Threshold for a level when the official value is exactly 0 (mirrors server
+ * judge()). A percent-kind figure uses its class's close_pp instead, since 1.19.0. */
 export const ZERO_OFFICIAL_CLOSE_ABS = 0.05;
+
+// The server's two rounding helpers. A gap that falls exactly on a band edge gets
+// one verdict: 2.56 against 2.5 is 0.06 and not 0.06000000000000005.
+const tidy = (x) => Number(x.toPrecision(12));
+function gapBetween(a, b) {
+  const places = 13 - Math.floor(Math.log10(Math.max(Math.abs(a), Math.abs(b))));
+  return a === b ? 0 : Number(Math.abs(a - b).toFixed(Math.min(100, Math.max(0, places))));
+}
 
 /**
  * Band verdict. Mirrors server/src/core/verify.ts judge() exactly for Class A
@@ -62,10 +71,10 @@ export const ZERO_OFFICIAL_CLOSE_ABS = 0.05;
 export function judgeBand(claimed, official, kind, revisionClass, mult = 1) {
   const b = BANDS[revisionClass]?.[kind];
   if (!b) throw new Error(`no band for class=${revisionClass} kind=${kind}`);
-  const absDiff = Math.abs(claimed - official);
+  const absDiff = gapBetween(claimed, official);
   if (absDiff === 0) return "match";
-  if (official === 0) return absDiff <= ZERO_OFFICIAL_CLOSE_ABS * mult ? "close" : "mismatch";
-  const relDiff = absDiff / Math.abs(official);
+  if (official === 0) return absDiff <= (kind === "percent" ? b.close_pp : ZERO_OFFICIAL_CLOSE_ABS) * mult ? "close" : "mismatch";
+  const relDiff = tidy(absDiff / Math.abs(official));
   if (kind === "percent") {
     // Mirrors the sign guard added to judge() in server 1.13.0: near zero the
     // percentage-point band straddles zero, and two figures pointing opposite

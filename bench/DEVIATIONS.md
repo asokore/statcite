@@ -100,3 +100,27 @@ was re-scored and no report changed.
 **Why it is logged.** The scorer is pre-registered and its constants are frozen.
 This is a change to scoring code after registration, so it belongs here even
 though it moves nothing, and the equivalence test is what caught it.
+
+## D-014 — 2026-12-26 — Scoring code — Band edges and zero official values mirrored from the server's judge()
+
+**What changed.** StatCite 1.19.0 changed two rules in `judge()`. A gap that
+falls exactly on a band edge now always gets the same verdict: 2.56 against 2.5
+is a gap of 0.06, where binary arithmetic made it slightly more. When the
+official value of a percent-kind figure is exactly 0, the class's
+percentage-point close band applies, where the limit had been 0.05. Levels keep
+0.05. CI's equivalence test (METHODOLOGY §4) failed on 29 of 1,290 checks until
+`bench/tools/score.mjs` was changed to match.
+
+**Effect on published results: none on any headline verdict, measured.** All
+1,659 scored rows in P0, R1, R2, R2D and R2V were judged by the old and the new
+scorer, and none moves. No Within-Tolerance Rate, Confabulation Rate or Answer
+Rate changes, so no run was re-scored and no report changed.
+
+**What does move.** Three P0 rows go from "close" to "match" in the 0.5× column
+of the tolerance sweep. Both count as within tolerance, so the published sweep
+rates stand. Three comparisons with a neighbouring year whose official value is 0
+(one in P0, two in R1) go from "mismatch" to "close". They feed a diagnostic
+label only.
+
+**Why it is logged.** The scorer is pre-registered and its constants are frozen,
+so a change to scoring code after registration belongs here.
